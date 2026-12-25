@@ -32,7 +32,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(AemContextExtension.class)
 public class LayoutContainerImplTest {
@@ -44,6 +46,7 @@ public class LayoutContainerImplTest {
     private static final String CONTAINER_1 = TEST_ROOT_PAGE + TEST_ROOT_PAGE_GRID + "/container-1";
     private static final String CONTAINER_2 = TEST_ROOT_PAGE + TEST_ROOT_PAGE_GRID + "/container-2";
     private static final String CONTAINER_3 = TEST_ROOT_PAGE + TEST_ROOT_PAGE_GRID + "/container-3";
+    private static final String CONTAINER_4 = TEST_ROOT_PAGE + TEST_ROOT_PAGE_GRID + "/container-4";
     private static final String TEST_APPS_ROOT = "/apps/core/wcm/components";
 
     public final AemContext context = CoreComponentTestContext.newAemContext();
@@ -62,6 +65,7 @@ public class LayoutContainerImplTest {
             put(LayoutContainer.PN_LAYOUT, "simple");
         }});
         LayoutContainer container = getContainerUnderTest(CONTAINER_1);
+        Resource containerResource = context.resourceResolver().getResource(CONTAINER_1);
 
         assertEquals(
             "background-image:url(/content/dam/core-components-examples/library/sample-assets/mountain-range.jpg);background-size:cover;background-repeat:no-repeat;background-color:#000000;",
@@ -74,7 +78,7 @@ public class LayoutContainerImplTest {
                 {"item_1", "Teaser 1"},
                 {"item_2", "Teaser 2"}
         };
-        verifyContainerItems(expectedItems, container.getItems());
+        verifyContainerItems(containerResource, expectedItems, container.getItems());
         assertEquals("core/wcm/components/container/v1/container", container.getExportedType(), "Exported type mismatch");
         Utils.testJSONExport(container, Utils.getTestExporterJSONPath(TEST_BASE, "container1"));
     }
@@ -107,11 +111,28 @@ public class LayoutContainerImplTest {
         assertNull(container.getBackgroundStyle(), "Style");
     }
 
-    private void verifyContainerItems(Object[][] expectedItems, List<ListItem> items) {
+    @Test
+    public void testSpaceEscapingInBackgroundImage() {
+        context.contentPolicyMapping(LayoutContainerImpl.RESOURCE_TYPE_V1, new HashMap<String, Object>() {{
+            put(Container.PN_BACKGROUND_IMAGE_ENABLED, true);
+            put(Container.PN_BACKGROUND_COLOR_ENABLED, true);
+            put(LayoutContainer.PN_LAYOUT, "simple");
+        }});
+        LayoutContainer container = getContainerUnderTest(CONTAINER_4);
+        assertEquals("container-ece469fc8b", container.getId(), "ID mismatch");
+        assertEquals("background-image:url(/content/dam/core-components-examples/library/sample-assets/mountain%20range.jpg);background-size:cover;background-repeat:no-repeat;background-color:#000000;", container.getBackgroundStyle(), "Style mismatch");
+    }
+
+    private void verifyContainerItems(Resource containerResource, Object[][] expectedItems, List<ListItem> items) {
         assertEquals(expectedItems.length, items.size(), "Item number mismatch");
+        String containerPath = containerResource.getPath();
         int index = 0;
         for (ListItem item : items) {
-            assertEquals(expectedItems[index][1], item.getTitle(), "Item title mismatch");
+            assertTrue(item instanceof ResourceListItemImpl);
+            ResourceListItemImpl resourceListItem = (ResourceListItemImpl) item;
+            assertNotNull(resourceListItem.getResource());
+            assertEquals(containerPath + "/" + expectedItems[index][0], resourceListItem.getResource().getPath());
+            assertEquals(expectedItems[index][1], resourceListItem.getTitle(), "Item title mismatch");
             index++;
         }
     }
@@ -125,5 +146,25 @@ public class LayoutContainerImplTest {
 
         context.currentResource(resource);
         return context.request().adaptTo(LayoutContainer.class);
+    }
+
+    @Test
+    protected void testGetAccessibilityLabel() {
+        context.contentPolicyMapping(LayoutContainerImpl.RESOURCE_TYPE_V1, new HashMap<String, Object>() {{
+            put(LayoutContainer.PN_LAYOUT, "responsiveGrid");
+        }});
+        LayoutContainer container = getContainerUnderTest(CONTAINER_2);
+        assertEquals("container", container.getAccessibilityLabel());
+        Utils.testJSONExport(container, Utils.getTestExporterJSONPath(TEST_BASE, "container2"));
+    }
+
+    @Test
+    protected void testGetRoleAttribute() {
+        context.contentPolicyMapping(LayoutContainerImpl.RESOURCE_TYPE_V1, new HashMap<String, Object>() {{
+            put(LayoutContainer.PN_LAYOUT, "responsiveGrid");
+        }});
+        LayoutContainer container = getContainerUnderTest(CONTAINER_2);
+        assertEquals("main", container.getRoleAttribute());
+        Utils.testJSONExport(container, Utils.getTestExporterJSONPath(TEST_BASE, "container2"));
     }
 }

@@ -44,6 +44,7 @@ import com.day.cq.wcm.api.policies.ContentPolicyManager;
     service = { Servlet.class },
     property = {
         "sling.servlet.resourceTypes=" + EmbeddableOptionsDataSourceServlet.RESOURCE_TYPE_V1,
+        "sling.servlet.resourceTypes=" + EmbeddableOptionsDataSourceServlet.RESOURCE_TYPE_V2,
         "sling.servlet.methods=GET",
         "sling.servlet.extensions=html"
     }
@@ -51,6 +52,7 @@ import com.day.cq.wcm.api.policies.ContentPolicyManager;
 public class EmbeddableOptionsDataSourceServlet extends SlingSafeMethodsServlet {
 
     public static final String RESOURCE_TYPE_V1 = "core/wcm/components/embed/v1/datasources/embeddableoptions";
+    public static final String RESOURCE_TYPE_V2 = "core/wcm/components/embed/v2/datasources/embeddableoptions";
 
     private static final long serialVersionUID = 7672484310019288602L;
     private static final String NN_DIALOG = "cq:dialog";
@@ -65,25 +67,27 @@ public class EmbeddableOptionsDataSourceServlet extends SlingSafeMethodsServlet 
         List<Resource> embeddableOptionsResources = new ArrayList<>();
         ResourceResolver resolver = request.getResourceResolver();
         Resource contentResource = resolver.getResource((String) request.getAttribute(Value.CONTENTPATH_ATTRIBUTE));
-        ContentPolicyManager policyManager = resolver.adaptTo(ContentPolicyManager.class);
-        if (policyManager != null) {
-            ValueMap properties = null;
-            ContentPolicy policy = policyManager.getPolicy(contentResource);
-            if (policy != null) {
-                properties = policy.getProperties();
-            } else {
-                Designer designer = resolver.adaptTo(Designer.class);
-                if (designer != null) {
-                    properties = designer.getStyle(contentResource);
+        if (contentResource != null) {
+            ContentPolicyManager policyManager = resolver.adaptTo(ContentPolicyManager.class);
+            if (policyManager != null) {
+                ValueMap properties = null;
+                ContentPolicy policy = policyManager.getPolicy(contentResource);
+                if (policy != null) {
+                    properties = policy.getProperties();
+                } else {
+                    Designer designer = resolver.adaptTo(Designer.class);
+                    if (designer != null) {
+                        properties = designer.getStyle(contentResource);
+                    }
                 }
-            }
-            if (properties != null) {
-                String[] allowedEmbeddables = properties.get(Embed.PN_DESIGN_ALLOWED_EMBEDDABLES, String[].class);
-                if (allowedEmbeddables != null && allowedEmbeddables.length > 0) {
-                    for (String allowedEmbeddable : allowedEmbeddables) {
-                        Resource dialogResource = resolver.getResource(allowedEmbeddable + "/" + NN_DIALOG);
-                        if (dialogResource != null) {
-                            embeddableOptionsResources.add(dialogResource);
+                if (properties != null) {
+                    String[] allowedEmbeddables = properties.get(Embed.PN_DESIGN_ALLOWED_EMBEDDABLES, String[].class);
+                    if (allowedEmbeddables != null && allowedEmbeddables.length > 0) {
+                        for (String allowedEmbeddable : allowedEmbeddables) {
+                            Resource dialogResource = resolver.getResource(allowedEmbeddable + "/" + NN_DIALOG);
+                            if (dialogResource != null) {
+                                embeddableOptionsResources.add(dialogResource);
+                            }
                         }
                     }
                 }

@@ -15,21 +15,21 @@
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 package com.adobe.cq.wcm.core.components.internal.models.v1;
 
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
+import static com.day.cq.commons.jcr.JcrConstants.JCR_CONTENT;
+import static com.day.cq.commons.jcr.JcrConstants.JCR_MIMETYPE;
+
 import java.util.Calendar;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
 import javax.annotation.PostConstruct;
-import javax.inject.Inject;
 import javax.json.Json;
 import javax.json.JsonArrayBuilder;
 import javax.json.JsonObjectBuilder;
 
 import org.apache.commons.io.FilenameUtils;
-import org.apache.commons.lang3.CharEncoding;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.jackrabbit.util.Text;
 import org.apache.sling.api.SlingHttpServletRequest;
@@ -40,23 +40,27 @@ import org.apache.sling.commons.mime.MimeTypeService;
 import org.apache.sling.commons.osgi.PropertiesUtil;
 import org.apache.sling.models.annotations.Exporter;
 import org.apache.sling.models.annotations.Model;
-import org.apache.sling.models.annotations.Source;
 import org.apache.sling.models.annotations.injectorspecific.InjectionStrategy;
+import org.apache.sling.models.annotations.injectorspecific.OSGiService;
 import org.apache.sling.models.annotations.injectorspecific.ScriptVariable;
 import org.apache.sling.models.annotations.injectorspecific.Self;
-import org.apache.sling.models.annotations.injectorspecific.ValueMapValue;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.adobe.cq.export.json.ComponentExporter;
 import com.adobe.cq.export.json.ExporterConstants;
+import com.adobe.cq.wcm.core.components.commons.link.Link;
+import com.adobe.cq.wcm.core.components.commons.link.LinkManager;
 import com.adobe.cq.wcm.core.components.internal.Utils;
-import com.adobe.cq.wcm.core.components.internal.models.v1.datalayer.ImageDataImpl;
+import com.adobe.cq.wcm.core.components.internal.helper.image.AssetDeliveryHelper;
 import com.adobe.cq.wcm.core.components.internal.servlets.AdaptiveImageServlet;
 import com.adobe.cq.wcm.core.components.models.Image;
-import com.adobe.cq.wcm.core.components.models.datalayer.ComponentData;
+import com.adobe.cq.wcm.core.components.models.datalayer.ImageData;
+import com.adobe.cq.wcm.core.components.models.datalayer.builder.AssetDataBuilder;
+import com.adobe.cq.wcm.core.components.models.datalayer.builder.DataLayerBuilder;
+import com.adobe.cq.wcm.core.components.util.AbstractComponentImpl;
+import com.adobe.cq.wcm.spi.AssetDelivery;
 import com.day.cq.commons.DownloadResource;
 import com.day.cq.commons.ImageResource;
 import com.day.cq.commons.jcr.JcrConstants;
@@ -80,41 +84,31 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
     protected static final String MIME_TYPE_IMAGE_JPEG = "image/jpeg";
     protected static final String MIME_TYPE_IMAGE_SVG = "image/svg+xml";
     private static final String MIME_TYPE_IMAGE_PREFIX = "image/";
-
-    @Self
-    protected SlingHttpServletRequest request;
+    protected static final String SEO_NAME_FILTER_PATTERN = "[\\W|_]";
 
     @ScriptVariable
     protected PageManager pageManager;
 
     @ScriptVariable
-    private Page currentPage;
+    protected Page currentPage;
 
     @ScriptVariable
     protected Style currentStyle;
 
-    @ScriptVariable
-    protected ValueMap properties;
-
-    @Inject
-    @Source("osgi-services")
+    @OSGiService
     protected MimeTypeService mimeTypeService;
 
-    @ValueMapValue(name = DownloadResource.PN_REFERENCE, injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Nullable
+    @OSGiService(injectionStrategy = InjectionStrategy.OPTIONAL)
+    protected AssetDelivery assetDelivery;
+
+    @Self
+    protected LinkManager linkManager;
+
+    protected ValueMap properties;
     protected String fileReference;
-
-    @ValueMapValue(name = ImageResource.PN_ALT, injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Nullable
     protected String alt;
-
-    @ValueMapValue(name = JcrConstants.JCR_TITLE, injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Nullable
     protected String title;
-
-    @ValueMapValue(name = ImageResource.PN_LINK_URL, injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Nullable
-    private String linkURL;
+    protected String externalImageResourcePath;
 
     protected String src;
     protected String[] smartImages = new String[]{};
@@ -128,15 +122,28 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
     protected String selector;
     protected String extension;
     protected long lastModifiedDate = 0;
-    protected boolean inTemplate;
+    protected boolean inTemplate = false;
+    protected boolean hasExternalImageResource = false;
     protected String baseResourcePath;
     protected String templateRelativePath;
     protected boolean disableLazyLoading;
     protected int jpegQuality;
     protected String imageName;
-
+    protected Resource fileResource;
+    protected Link link;
+    protected boolean useAssetDelivery = false;
     public ImageImpl() {
         selector = AdaptiveImageServlet.DEFAULT_SELECTOR;
+    }
+
+    /**
+     * Initializes the resource:
+     * - for Image v1 and v2 the resource is the current resource
+     * - for Image v3 which supports inheritance from the featured image of the linked page or of the current page,
+     * the current resource is wrapped and augmented with the inherited properties and child resources of the featured image.
+     */
+    protected void initResource() {
+        // do nothing for image v1
     }
 
     /**
@@ -146,10 +153,26 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
      */
     @PostConstruct
     protected void initModel() {
+        initResource();
+        // Note: all the properties and child resources of the image should be retrieved through the wrapped 'resource' object
+        // and not through the injected properties of the model.
+        properties = resource.getValueMap();
+        fileResource = resource.getChild(DownloadResource.NN_FILE);
+        fileReference = properties.get(DownloadResource.PN_REFERENCE, String.class);
+        alt = properties.get(ImageResource.PN_ALT, String.class);
+        title = properties.get(JcrConstants.JCR_TITLE, String.class);
+        externalImageResourcePath = properties.get(PN_EXTERNAL_IMAGE_RESOURCE_PATH, String.class);
+        if (StringUtils.isNotEmpty(externalImageResourcePath)) {
+            hasExternalImageResource = true;
+        }
+
         mimeType = MIME_TYPE_IMAGE_JPEG;
         displayPopupTitle = properties.get(PN_DISPLAY_POPUP_TITLE, currentStyle.get(PN_DISPLAY_POPUP_TITLE, false));
         isDecorative = properties.get(PN_IS_DECORATIVE, currentStyle.get(PN_IS_DECORATIVE, false));
+        useAssetDelivery = currentStyle.get(PN_DESIGN_ASSET_DELIVERY_ENABLED, false) && assetDelivery != null;
+
         Asset asset = null;
+
         if (StringUtils.isNotEmpty(fileReference)) {
             // the image is coming from DAM
             final Resource assetResource = request.getResourceResolver().getResource(fileReference);
@@ -157,18 +180,30 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
                 asset = assetResource.adaptTo(Asset.class);
                 if (asset != null) {
                     mimeType = PropertiesUtil.toString(asset.getMimeType(), MIME_TYPE_IMAGE_JPEG);
-                    imageName = getImageNameFromDam();
+                    imageName = getImageNameFromAsset(asset);
                     hasContent = true;
                 } else {
+                    useAssetDelivery = false;
                     LOGGER.error("Unable to adapt resource '{}' used by image '{}' to an asset.", fileReference, resource.getPath());
                 }
             } else {
-                LOGGER.error("Unable to find resource '{}' used by image '{}'.", fileReference, resource.getPath());
+                useAssetDelivery = false;
+                // handle the case where the image is not coming from DAM but from a different source (e.g. NGDM)
+                if (!hasContent) {
+                    LOGGER.error("Unable to find resource '{}' used by image '{}'.", fileReference, resource.getPath());
+                }
             }
         } else {
-            Resource file = resource.getChild(DownloadResource.NN_FILE);
-            if (file != null) {
-                mimeType = PropertiesUtil.toString(file.getResourceMetadata().get(ResourceMetadata.CONTENT_TYPE), MIME_TYPE_IMAGE_JPEG);
+            useAssetDelivery = false;
+            if (fileResource != null) {
+                mimeType = PropertiesUtil.toString(fileResource.getResourceMetadata().get(ResourceMetadata.CONTENT_TYPE), null);
+                if (StringUtils.isEmpty(mimeType)) {
+                    Resource fileResourceContent = fileResource.getChild(JCR_CONTENT);
+                    if (fileResourceContent != null) {
+                        ValueMap fileProperties = fileResourceContent.getValueMap();
+                        mimeType = fileProperties.get(JCR_MIMETYPE, MIME_TYPE_IMAGE_JPEG);
+                    }
+                }
                 String fileName = properties.get(ImageResource.PN_FILE_NAME, String.class);
                 imageName = StringUtils.isNotEmpty(fileName) ? getSeoFriendlyName(FilenameUtils.getBaseName(fileName)) : "";
                 hasContent = true;
@@ -186,7 +221,6 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
             // Check for the suffix and remove as necessary.
             mimeType = mimeType.split(";")[0];
             extension = mimeTypeService.getExtension(mimeType);
-            ValueMap properties = resource.getValueMap();
             Calendar lastModified = properties.get(JcrConstants.JCR_LASTMODIFIED, Calendar.class);
             if (lastModified == null) {
                 lastModified = properties.get(NameConstants.PN_PAGE_LAST_MOD, Calendar.class);
@@ -213,6 +247,10 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
                 templateRelativePath = resource.getPath().substring(template.getPath().length());
             } else {
                 baseResourcePath = resource.getPath();
+                if (resource.getResourceResolver().getResource(resource.getPath()) == null) {
+                    // synthetic merged resource, use the current page path as base path
+                    baseResourcePath = currentPage.getPath();
+                }
             }
             baseResourcePath = resource.getResourceResolver().map(request, baseResourcePath);
             if (smartSizesSupported()) {
@@ -220,11 +258,18 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
                 smartImages = new String[supportedRenditionWidths.size()];
                 smartSizes = new int[supportedRenditionWidths.size()];
                 for (Integer width : supportedRenditionWidths) {
-                    smartImages[index] = baseResourcePath + DOT +
-                        selector + DOT + jpegQuality + DOT + width + DOT + extension +
-                        (inTemplate ? Text.escapePath(templateRelativePath) : "") +
-                        (lastModifiedDate > 0 ? ("/" + lastModifiedDate +
-                        (StringUtils.isNotBlank(imageName) ? ("/" + imageName) : "") + DOT + extension): "");
+                    String smartImage = "";
+                    if (useAssetDelivery) {
+                        smartImage = AssetDeliveryHelper.getSrc(assetDelivery, resource, imageName, extension, width, jpegQuality);
+                    }
+                    if (StringUtils.isEmpty(smartImage)) {
+                        smartImage = baseResourcePath + DOT +
+                            selector + DOT + jpegQuality + DOT + width + DOT + extension +
+                            (inTemplate ? Text.escapePath(templateRelativePath) : hasExternalImageResource ? externalImageResourcePath : "") +
+                            (lastModifiedDate > 0 ? ("/" + lastModifiedDate + (StringUtils.isNotBlank(imageName) ? ("/" + imageName) : "")) : "") +
+                            (inTemplate || hasExternalImageResource || lastModifiedDate > 0 ? DOT + extension : "");
+                    }
+                    smartImages[index] = smartImage;
                     smartSizes[index] = width;
                     index++;
                 }
@@ -232,20 +277,28 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
                 smartImages = new String[0];
                 smartSizes = new int[0];
             }
-            src = baseResourcePath + DOT + selector + DOT;
-            if (smartSizes.length == 1) {
-                src += jpegQuality + DOT + smartSizes[0] + DOT + extension;
-            } else {
-                src += extension;
+
+            if (useAssetDelivery) {
+                src = AssetDeliveryHelper.getSrc(assetDelivery, resource, imageName, extension,
+                        ArrayUtils.isNotEmpty(smartSizes) && smartSizes.length == 1 ? smartSizes[0] : null,
+                        jpegQuality);
             }
-            src += (inTemplate ? Text.escapePath(templateRelativePath) : "") + (lastModifiedDate > 0 ? ("/" + lastModifiedDate +
-                (StringUtils.isNotBlank(imageName) ? ("/" + imageName): "") + DOT + extension) : "");
-            if (!isDecorative) {
-                if (StringUtils.isNotEmpty(linkURL)) {
-                    linkURL = Utils.getURL(request, pageManager, linkURL);
+
+            if (StringUtils.isEmpty(src)) {
+                src = baseResourcePath + DOT + selector + DOT;
+                if (smartSizes.length == 1) {
+                    src += jpegQuality + DOT + smartSizes[0] + DOT + extension;
+                } else {
+                    src += extension;
                 }
+                src += inTemplate ? Text.escapePath(templateRelativePath) : hasExternalImageResource ? externalImageResourcePath : "";
+                src += lastModifiedDate > 0 ? "/" + lastModifiedDate + (StringUtils.isNotBlank(imageName) ? "/" + imageName : "") : "";
+                src += inTemplate || hasExternalImageResource || lastModifiedDate > 0 ? DOT + extension : "";
+            }
+
+            if (!isDecorative) {
+                link = linkManager.get(resource).build();
             } else {
-                linkURL = null;
                 alt = null;
             }
             buildJson();
@@ -253,19 +306,17 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
     }
 
     /**
-     * Extracts the image name from the DAM resource
-     *
-     * @return image name from DAM
+     * Extract the image name from the asset
+     * @param asset the asset
+     * @return the image name
      */
-    protected String getImageNameFromDam() {
-        return Optional.ofNullable(this.fileReference)
-            .map(reference -> request.getResourceResolver().getResource(reference))
-            .map(damResource -> damResource.adaptTo(Asset.class))
-            .map(Asset::getName)
-            .map(StringUtils::trimToNull)
-            .map(FilenameUtils::getBaseName)
-            .map(this::getSeoFriendlyName)
-            .orElse(StringUtils.EMPTY);
+    protected String getImageNameFromAsset(Asset asset) {
+    	return Optional.ofNullable(asset)
+                .map(Asset::getName)
+                .map(StringUtils::trimToNull)
+                .map(FilenameUtils::getBaseName)
+                .map(this::getSeoFriendlyName)
+                .orElse(StringUtils.EMPTY);
     }
 
     /**
@@ -278,16 +329,7 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
      * @return the SEO friendly image name
      */
     protected String getSeoFriendlyName(String imageName) {
-
-        // Google recommends using hyphens (-) instead of underscores (_) for SEO. See
-        // https://support.google.com/webmasters/answer/76329?hl=en
-        String seoFriendlyName = imageName.replaceAll("[\\ _]", "-").toLowerCase();
-        try {
-            seoFriendlyName = URLEncoder.encode(seoFriendlyName, CharEncoding.UTF_8);
-        } catch (UnsupportedEncodingException e) {
-            LOGGER.error("The Character Encoding is not supported.");
-        }
-        return seoFriendlyName;
+        return imageName.replaceAll(SEO_NAME_FILTER_PATTERN, "-").toLowerCase();
     }
 
 
@@ -313,7 +355,7 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
 
     @Override
     public String getLink() {
-        return linkURL;
+        return link == null ? null : link.getURL();
     }
 
     @Override
@@ -381,25 +423,24 @@ public class ImageImpl extends AbstractComponentImpl implements Image {
      */
 
     @Override
-    protected @NotNull ComponentData getComponentData() {
-        return new ImageDataImpl(this, resource);
+    @JsonIgnore
+    @NotNull
+    public ImageData getComponentData() {
+        return getComponentData(fileReference);
     }
 
-    @Override
-    public Resource getDataLayerAssetResource() {
-        return Optional.ofNullable(this.fileReference)
-            .map(reference -> request.getResourceResolver().getResource(reference))
-            .orElse(null);
-    }
-
-    @Override
-    public String getDataLayerTitle() {
-        return title;
-    }
-
-    @Override
-    public String getDataLayerLinkUrl() {
-        return getLink();
+    protected ImageData getComponentData(String fileReference) {
+        return DataLayerBuilder.extending(super.getComponentData()).asImageComponent()
+                .withTitle(this::getTitle)
+                .withLinkUrl(() -> Utils.getOptionalLink(link).map(Link::getMappedURL).orElse(null))
+                .withAssetData(() ->
+                        Optional.ofNullable(fileReference)
+                                .map(reference -> this.request.getResourceResolver().getResource(reference))
+                                .map(assetResource -> assetResource.adaptTo(Asset.class))
+                                .map(DataLayerBuilder::forAsset)
+                                .map(AssetDataBuilder::build)
+                                .orElse(null))
+                .build();
     }
 
 }

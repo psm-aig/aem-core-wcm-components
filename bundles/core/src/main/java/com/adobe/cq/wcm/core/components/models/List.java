@@ -16,11 +16,11 @@
 package com.adobe.cq.wcm.core.components.models;
 
 import java.util.Collection;
+import java.util.Collections;
 
 import org.jetbrains.annotations.NotNull;
 import org.osgi.annotation.versioning.ConsumerType;
 
-import com.adobe.cq.export.json.ComponentExporter;
 import com.day.cq.wcm.api.Page;
 
 /**
@@ -37,7 +37,7 @@ public interface List extends Component {
      *
      * <ul>
      *     <li><code>children</code> - the list will be built from the child pages of the page identified by {@link #PN_PARENT_PAGE}</li>
-     *     <li><code>static</code> - the list will be built from a custom set of pages, stored by the {@link #PN_PAGES} property</li>
+     *     <li><code>static</code> - the list will be built from a custom set of pages and external links, stored under the {@link #NN_STATIC} node</li>
      *     <li><code>search</code> - the list will be built from the result of a search query</li>
      *     <li><code>tags</code> - the list will be built from the sub-pages of the page identified by {@link #PN_TAGS_PARENT_PAGE}
      *     which are tagged with the tags stored by the {@link #PN_TAGS} property</li>
@@ -52,8 +52,26 @@ public interface List extends Component {
      *
      * @see #PN_SOURCE
      * @since com.adobe.cq.wcm.core.components.models 11.0.0
+     * @deprecated since 12.27.0, the latest List implementation relies on the {@link #NN_STATIC} content structure
      */
     String PN_PAGES = "pages";
+
+    /**
+     * Name of the child node storing the list items if the source of the list is {@code static}.
+     *
+     * @see #PN_SOURCE
+     * @since com.adobe.cq.wcm.core.components.models 12.27.0
+     */
+    String NN_STATIC = "static";
+
+    /**
+     * Name of the resource property storing the text of link in the static list item when the source of the list is {@code static}.
+     *
+     * @see #PN_SOURCE
+     * @since com.adobe.cq.wcm.core.components.models 12.27.0
+     */
+    String PN_LINK_TEXT = "linkText";
+
 
     /**
      * Name of the resource property storing the root page from which to build the list if the source of the list is <code>children</code>.
@@ -111,6 +129,13 @@ public interface List extends Component {
     String PN_LINK_ITEMS = "linkItems";
 
     /**
+     * Name of the boolean resource property indicating if the list item rendering is delegated to the configured teaser component.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 11.0.0
+     */
+    String PN_DISPLAY_ITEM_AS_TEASER = "displayItemAsTeaser";
+
+    /**
      * Name of the resource property storing where a search should be performed if the source of the list is <code>search</code>.
      *
      * @see #PN_SOURCE
@@ -141,6 +166,13 @@ public interface List extends Component {
     String PN_DATE_FORMAT = "dateFormat";
 
     /**
+     * Name of the component property indicating to which teaser component the list item rendering should be delegated.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.21.0
+     */
+    String PN_TEASER_DELEGATE = "teaserDelegate";
+
+    /**
      * Returns the list's items collection, as {@link Page} elements.
      *
      * @return {@link Collection} of {@link Page}s
@@ -149,7 +181,7 @@ public interface List extends Component {
      */
     @Deprecated
     default Collection<Page> getItems() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -160,7 +192,17 @@ public interface List extends Component {
      */
     @NotNull
     default Collection<ListItem> getListItems() {
-        throw new UnsupportedOperationException();
+        return Collections.emptyList();
+    }
+
+    /**
+     * Returns {@code true} if the list's items should be displayed as teasers.
+     *
+     * @return {@code true} if the items should be displayed as teasers, {@code false} otherwise
+     * @since com.adobe.cq.wcm.core.components.models 12.21.0
+     */
+    default boolean displayItemAsTeaser() {
+        return false;
     }
 
     /**
@@ -170,7 +212,7 @@ public interface List extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default boolean linkItems() {
-        throw new UnsupportedOperationException();
+        return false;
     }
 
     /**
@@ -180,7 +222,7 @@ public interface List extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default boolean showDescription() {
-        throw new UnsupportedOperationException();
+        return false;
     }
 
     /**
@@ -190,7 +232,7 @@ public interface List extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default boolean showModificationDate() {
-        throw new UnsupportedOperationException();
+        return false;
     }
 
     /**
@@ -201,16 +243,7 @@ public interface List extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default String getDateFormatString() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
-    /**
-     * @see ComponentExporter#getExportedType()
-     * @since com.adobe.cq.wcm.core.components.models 12.2.0
-     */
-    @NotNull
-    @Override
-    default String getExportedType() {
-        throw new UnsupportedOperationException();
-    }
 }

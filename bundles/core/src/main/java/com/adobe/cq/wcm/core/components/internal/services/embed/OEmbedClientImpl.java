@@ -25,13 +25,17 @@ import java.util.regex.Pattern;
 import javax.xml.bind.JAXBContext;
 import javax.xml.bind.JAXBException;
 import javax.xml.bind.Unmarshaller;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+import javax.xml.transform.Source;
+import javax.xml.transform.sax.SAXSource;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpResponse;
 import org.apache.http.client.HttpClient;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.HttpGet;
-import org.apache.http.config.SocketConfig;
+import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 import org.apache.http.osgi.services.HttpClientBuilderFactory;
 import org.osgi.framework.Constants;
@@ -41,6 +45,8 @@ import org.osgi.service.component.annotations.ReferenceCardinality;
 import org.osgi.service.component.annotations.ReferencePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 import com.adobe.cq.wcm.core.components.services.embed.OEmbedClient;
 import com.adobe.cq.wcm.core.components.services.embed.OEmbedResponse;
@@ -53,16 +59,6 @@ public class OEmbedClientImpl implements OEmbedClient {
 
     @Reference
     private HttpClientBuilderFactory httpClientBuilderFactory;
-
-    /**
-     * Socket timeout.
-     */
-    private int soTimeout = 60000;
-
-    /**
-     * Connection timeout.
-     */
-    private int connectionTimeout = 5000;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OEmbedClientImpl.class);
 
@@ -96,21 +92,31 @@ public class OEmbedClientImpl implements OEmbedClient {
         if (config == null) {
             return null;
         }
-        if (OEmbedResponse.Format.JSON == OEmbedResponse.Format.fromString(config.format())) {
-            try {
+        OEmbedResponse.Format format = OEmbedResponse.Format.fromString(config.format());
+        try (CloseableHttpClient httpClient = getHttpClient(config)) {
+            if (OEmbedResponse.Format.JSON == format) {
                 String jsonURL = buildURL(config.endpoint(), url, OEmbedResponse.Format.JSON.getValue(), null, null);
-                return mapper.readValue(getData(jsonURL), OEmbedJSONResponseImpl.class);
-            } catch (IOException ioex) {
-                LOGGER.error("Failed to read JSON response", ioex);
-            }
-        } else if (jaxbContext != null && OEmbedResponse.Format.XML == OEmbedResponse.Format.fromString(config.format())) {
-            try {
+                try (InputStream jsonStream = getDataStream(jsonURL, httpClient)) {
+                    return mapper.readValue(jsonStream, OEmbedJSONResponseImpl.class);
+                }
+            } else if (jaxbContext != null && OEmbedResponse.Format.XML == format) {
                 String xmlURL = buildURL(config.endpoint(), url, OEmbedResponse.Format.XML.getValue(), null, null);
-                Unmarshaller jaxbUnmarshaller = jaxbContext.createUnmarshaller();
-                return (OEmbedResponse) jaxbUnmarshaller.unmarshal(getData(xmlURL));
-            } catch (JAXBException | IOException e) {
-                LOGGER.error("Failed to read JSON response", e);
+                try (InputStream xmlStream = getDataStream(xmlURL, httpClient)) {
+
+                    //Disable XXE
+                    SAXParserFactory spf = SAXParserFactory.newInstance();
+                    spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+                    spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+                    spf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+
+                    //Do unmarshall operation
+                    Source xmlSource = new SAXSource(spf.newSAXParser().getXMLReader(), new InputSource(xmlStream));
+                    Unmarshaller jaxbUnmarshaller = jaxbContext.createUnmarshaller();
+                    return (OEmbedResponse) jaxbUnmarshaller.unmarshal(xmlSource);
+                }
             }
+        } catch (IllegalArgumentException | SAXException | ParserConfigurationException | JAXBException | IOException e) {
+            LOGGER.error("Failed to read " + format + " response", e);
         }
         return null;
     }
@@ -139,20 +145,17 @@ public class OEmbedClientImpl implements OEmbedClient {
         return null;
     }
 
-    protected InputStream getData(String url) throws IOException {
-        RequestConfig rc = RequestConfig.custom().setConnectTimeout(connectionTimeout).setSocketTimeout(soTimeout)
-            .build();
-        HttpClient httpClient;
-        if (httpClientBuilderFactory != null
-                && httpClientBuilderFactory.newBuilder() != null) {
-            httpClient = httpClientBuilderFactory.newBuilder()
-                    .setDefaultRequestConfig(rc)
-                    .build();
+    protected CloseableHttpClient getHttpClient(OEmbedClientImplConfigurationFactory.Config config) {
+        RequestConfig rc = RequestConfig.custom().setConnectTimeout(config.connectionTimeout()).setSocketTimeout(config.socketTimeout())
+                .build();
+        if (httpClientBuilderFactory != null && httpClientBuilderFactory.newBuilder() != null) {
+            return httpClientBuilderFactory.newBuilder().setDefaultRequestConfig(rc).build();
         } else {
-            httpClient = HttpClients.custom()
-                    .setDefaultRequestConfig(rc)
-                    .build();
+            return HttpClients.custom().setDefaultRequestConfig(rc).build();
         }
+    }
+
+    protected InputStream getDataStream(String url, HttpClient httpClient) throws IOException, IllegalArgumentException {
         HttpResponse response = httpClient.execute(new HttpGet(url));
         return response.getEntity().getContent();
     }

@@ -23,7 +23,7 @@ import org.osgi.annotation.versioning.ConsumerType;
  * @since com.adobe.cq.wcm.core.components.models 12.5.0
  */
 @ConsumerType
-public interface Tabs extends Container {
+public interface Tabs extends PanelContainer {
 
     /**
      * Returns the default active item
@@ -32,7 +32,7 @@ public interface Tabs extends Container {
      * @since com.adobe.cq.wcm.core.components.models 12.5.0
      */
     default String getActiveItem() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -42,6 +42,6 @@ public interface Tabs extends Container {
      * @since com.adobe.cq.wcm.core.components.models 12.9.0
      */
     default String getAccessibilityLabel() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 }

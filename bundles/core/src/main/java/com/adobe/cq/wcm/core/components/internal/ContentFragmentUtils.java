@@ -20,17 +20,21 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.json.Json;
 import javax.json.JsonArrayBuilder;
 import javax.json.JsonObjectBuilder;
 
+import com.adobe.cq.dam.cfm.ElementTemplate;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ValueMap;
+import org.apache.sling.api.wrappers.SlingHttpServletRequestWrapper;
 import org.apache.sling.models.factory.ModelFactory;
+import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +42,7 @@ import com.adobe.cq.dam.cfm.ContentElement;
 import com.adobe.cq.dam.cfm.ContentFragment;
 import com.adobe.cq.dam.cfm.FragmentTemplate;
 import com.adobe.cq.export.json.ComponentExporter;
+import com.day.cq.wcm.api.TemplatedResource;
 import com.day.cq.wcm.api.policies.ContentPolicy;
 import com.day.cq.wcm.api.policies.ContentPolicyManager;
 import com.day.text.Text;
@@ -61,6 +66,19 @@ public class ContentFragmentUtils {
      * Name of the property of an optional {@link ContentPolicy content policy} holding the name of the grid type.
      */
     protected static final String PN_CFM_GRID_TYPE = "cfm-grid-type";
+
+    /**
+     * Name of request attribute that holds information about the calling resource path (used for JSON export when
+     * including other components via XFs).
+     */
+    public final static String ATTR_RESOURCE_CALLER_PATH = "resourceCallerPath";
+
+    /**
+     * Value type string ({@link com.adobe.cq.dam.cfm.DataType#getValueType()}) used by the Content
+     * Fragment platform to mark a composite (nested/structured) field, independent of cardinality.
+     * There is no public API constant for this value.
+     */
+    private static final String COMPOSITE_VALUE_TYPE = "composite";
 
     /* Hide the constructor of utility classes */
     private ContentFragmentUtils() {
@@ -202,7 +220,7 @@ public class ContentFragmentUtils {
      * Returns an optional grid type configured via {@link ContentPolicy content policy} property
      * ({@value #PN_CFM_GRID_TYPE}) or {@value #DEFAULT_GRID_TYPE} as default.
      *
-     * @param fragmentResource         the content fragment resource resource to be checked
+     * @param fragmentResource the content fragment resource resource to be checked
      * @return the configured grid type of a default
      */
     public static String getGridResourceType(Resource fragmentResource) {
@@ -235,18 +253,51 @@ public class ContentFragmentUtils {
     }
 
     /**
-     * Returns a map of all given resources mapping their name to their {@link ComponentExporter component exporter}
-     * model.
+     * Gets a map of all resources with the resource name as the key and the corresponding {@link ComponentExporter}
+     * model as the value.
+     *
+     * The returned map is ordered as provided by the resourceIterator.
+     * Any resource that cannot be adapted to a {@link ComponentExporter} model is omitted from the returned map.
+     *
+     * @param resourceIterator Iterator of resources for which to get the component exporters.
+     * @param modelFactory Model factory service.
+     * @param slingHttpServletRequest Current request.
+     * @param callerResource The page or template resource that references the experience fragment or content fragment.
+     * @return Ordered map of resource names to {@link ComponentExporter} models.
      */
-    public static Map<String, ComponentExporter> getComponentExporters(Iterator<Resource> resourceIterator,
-                                                                       ModelFactory modelFactory,
-                                                                       SlingHttpServletRequest slingHttpServletRequest) {
-        final Map<String, ComponentExporter> componentExporterMap = new LinkedHashMap<>();
+    @NotNull
+    public static LinkedHashMap<String, ComponentExporter> getComponentExporters(
+        @NotNull final Iterator<Resource> resourceIterator,
+        @NotNull final ModelFactory modelFactory,
+        @NotNull final SlingHttpServletRequest slingHttpServletRequest,
+        @NotNull final Resource callerResource) {
+        final LinkedHashMap<String, ComponentExporter> componentExporterMap = new LinkedHashMap<>();
+
+        SlingHttpServletRequest wrappedSlingHttpServletRequest = new SlingHttpServletRequestWrapper(slingHttpServletRequest) {
+
+            @Override
+            public Object getAttribute(String name) {
+                if (ATTR_RESOURCE_CALLER_PATH.equals(name)) {
+                    String resourceCallerPath = (String)super.getAttribute(ATTR_RESOURCE_CALLER_PATH);
+                    // If the attribute is already defined then we're in a nested situation.
+                    // The code for computing the components id uses the root-most resource path
+                    // (because of how componentContext is handled in HTML rendering, so we return
+                    // that.
+                    return (resourceCallerPath != null) ? resourceCallerPath : callerResource.getPath();
+                }
+                return super.getAttribute(name);
+            }
+        };
 
         while (resourceIterator.hasNext()) {
             Resource resource = resourceIterator.next();
-            ComponentExporter exporter =
-                modelFactory.getModelFromWrappedRequest(slingHttpServletRequest, resource, ComponentExporter.class);
+
+            if (!(resource instanceof TemplatedResource)) {
+                resource = Optional.ofNullable((Resource) resource.adaptTo(TemplatedResource.class))
+                                .orElse(resource);
+            }
+
+            ComponentExporter exporter = modelFactory.getModelFromWrappedRequest(wrappedSlingHttpServletRequest, resource, ComponentExporter.class);
 
             if (exporter != null) {
                 String name = resource.getName();
@@ -257,5 +308,36 @@ public class ContentFragmentUtils {
         }
 
         return componentExporterMap;
+    }
+
+    /**
+     * Returns the {@code metaType} propery of an element in the content fragment model.
+     *
+     * @param element the content element
+     *
+     * @return the meta type of the element
+     */
+    public static String getElementMetaType(ContentElement element) {
+        ElementTemplate elementTemplate = element.adaptTo(ElementTemplate.class);
+        if (elementTemplate != null) {
+            Resource resource = elementTemplate.adaptTo(Resource.class);
+            if (resource != null) {
+                ValueMap valueMap = resource.getValueMap();
+                return valueMap.get("metaType", String.class);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks whether the given element is a composite (nested/structured) field. This component
+     * cannot render or export such a field's value and must therefore treat it as absent (excluded
+     * from the JSON export and the edit-dialog element picker).
+     *
+     * @param element the content element
+     * @return {@code true} if the element is a composite field
+     */
+    public static boolean isCompositeElement(@NotNull ContentElement element) {
+        return COMPOSITE_VALUE_TYPE.equals(element.getValue().getDataType().getValueType());
     }
 }

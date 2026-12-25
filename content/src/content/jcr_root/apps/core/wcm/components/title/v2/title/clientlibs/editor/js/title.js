@@ -30,8 +30,10 @@
     var DEFAULT_SIZE_SELECTOR       = "coral-select.core-title-size-default";
     var DEFAULT_SIZES_SELECTOR      = "coral-select.core-title-sizes-default";
     var ALLOWED_SIZES_SELECTOR      = ".core-title-sizes-allowed coral-checkbox";
-    var DATA_ATTR_VALIDATION_STATE  = "checkboxes.validation.state";
     var SIZES_SELECTOR              = "coral-select.core-title-sizes";
+    var LINK_URL_SELECTOR           = ".cmp-title-link-url";
+    var LINK_LABEL_SELECTOR         = ".cmp-title-link-label";
+    var LINK_TITLE_SELECTOR         = ".cmp-title-link-title";
 
     // Update the select field that defines the default value
     function updateDefaultSizeSelect(checkboxToggled) {
@@ -89,6 +91,12 @@
         });
     }
 
+    // toggles the disable attribute of the Link Label and Link Title Attribute inputs, based on the Link Url existence
+    function toggleDisableAttributeOnLinkLabelAndTitleInputs() {
+        $(LINK_LABEL_SELECTOR).prop("disabled", !$(LINK_URL_SELECTOR).val());
+        $(LINK_TITLE_SELECTOR).prop("disabled", !$(LINK_URL_SELECTOR).val());
+    }
+
     // temporary workaround until CQ-4206495 and CUI-1818 are fixed:
     // add a margin when opening the dropdown
     $document.on("coral-select:showitems", DEFAULT_SIZE_SELECTOR, function(e) {
@@ -110,7 +118,31 @@
 
     // Update the default size select when an allowed size is checked/unchecked
     $document.on("change", ALLOWED_SIZES_SELECTOR, function(e) {
+        // Update the default-size dropdown (existing behavior)
         updateDefaultSizeSelect(true);
+
+        // Re-validate all Allowed Types / Sizes checkboxes in the same group
+        var $checkboxes = $(this)
+            .closest(".core-title-sizes-allowed")
+            .find(ALLOWED_SIZES_SELECTOR);
+
+        $checkboxes.each(function(index, field) {
+            var api = $(field).adaptTo("foundation-validation");
+            if (api) {
+                api.checkValidity();
+                api.updateUI();
+            }
+        });
+
+        // Trigger form-level validation so the dialog can enable/disable the Done button
+        var $form = $(this).closest("form.foundation-form");
+        if ($form.length) {
+            var formApi = $form.adaptTo("foundation-validation");
+            if (formApi) {
+                formApi.checkValidity();
+                formApi.updateUI();
+            }
+        }
     });
 
     $document.on("foundation-contentloaded", function(e) {
@@ -139,42 +171,72 @@
                 $(defaultSelect).parent().remove();
             }
         });
+        Coral.commons.ready($(LINK_URL_SELECTOR, LINK_LABEL_SELECTOR, LINK_TITLE_SELECTOR), function(component) {
+            toggleDisableAttributeOnLinkLabelAndTitleInputs();
+        });
     });
+
+    $(document).on("input", LINK_URL_SELECTOR, function(input) {
+        $(LINK_URL_SELECTOR).val(input.target.value);
+        toggleDisableAttributeOnLinkLabelAndTitleInputs();
+    });
+
+    $(document).on("change", LINK_URL_SELECTOR, function(input) {
+        toggleDisableAttributeOnLinkLabelAndTitleInputs();
+    });
+
+    function toggleDialogDoneState(sourceEl, disable) {
+        // find the closest dialog around the field
+        var $dialog = $(sourceEl).closest(".cq-dialog, coral-dialog, [role='dialog']");
+        if (!$dialog.length) {
+            return;
+        }
+
+        // find the Done/submit button inside the dialog
+        var $doneButtons = $dialog.find(".cq-dialog-submit, [type='submit']");
+        if (!$doneButtons.length) {
+            return;
+        }
+
+        // enable/disable the button
+        $doneButtons.prop("disabled", disable);
+    }
 
     // Display an error if all checkboxes are empty
     $(window).adaptTo("foundation-registry").register("foundation.validation.validator", {
         selector: ALLOWED_SIZES_SELECTOR,
         validate: function(el) {
 
-            var $checkboxes = $(el).parent().children(ALLOWED_SIZES_SELECTOR);
-            var firstEl = $checkboxes.get(0);
-            var isValid = $(firstEl).data(DATA_ATTR_VALIDATION_STATE);
-            var validationDone = isValid !== undefined;
-
-            // if the validation has already been done, we get the status from the first checkbox
-            if (validationDone) {
-                $(firstEl).removeData(DATA_ATTR_VALIDATION_STATE);
-                if (!isValid) {
-                    return Granite.I18n.get("Select at least one size option.");
-                } else {
-                    return;
-                }
+            // all Allowed Types / Sizes checkboxes in the same group
+            var $group = $(el).closest(".core-title-sizes-allowed");
+            if ($group.length === 0) {
+                return;
             }
 
-            // set the validation status on the first checkbox
-            isValid = false;
-            $checkboxes.each(function(i, checkbox) {
-                if (checkbox.checked) {
-                    isValid = true;
-                    return false;
+            var $inputs = $group.find('input[type="checkbox"][name="./allowedTypes"]');
+            if ($inputs.length === 0) {
+                return;
+            }
+
+            // check if at least one checkbox is selected
+            var anyChecked = false;
+            $inputs.each(function(index, inputEl) {
+                if ($(inputEl).prop("checked") === true) {
+                    anyChecked = true;
+                    return false; // break
                 }
             });
-            $(firstEl).data(DATA_ATTR_VALIDATION_STATE, isValid);
 
-            // trigger the validation on the first checkbox
-            var api = $(firstEl).adaptTo("foundation-validation");
-            api.checkValidity();
-            api.updateUI();
+            // if all are unchecked, return error message and disable Done button
+            if (!anyChecked) {
+                toggleDialogDoneState(el, true);
+                return Granite.I18n.get("Select at least one size option.");
+            }
+
+            // at least one is checked: make sure Done button is enabled again
+            toggleDialogDoneState(el, false);
+
+            // no return = valid
         },
         show: function(el, message) {
             var $el = $(el);

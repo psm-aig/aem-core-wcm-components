@@ -23,7 +23,6 @@ import java.util.Map;
 import javax.servlet.Servlet;
 import javax.servlet.http.HttpServletResponse;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
@@ -47,6 +46,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
     property = {
         "sling.servlet.methods=GET",
         "sling.servlet.resourceTypes=" + EmbedUrlProcessorServlet.RESOURCE_TYPE_V1,
+        "sling.servlet.resourceTypes=" + EmbedUrlProcessorServlet.RESOURCE_TYPE_V2,
         "sling.servlet.selectors=" + EmbedUrlProcessorServlet.SELECTOR,
         "sling.servlet.extensions=" + EmbedUrlProcessorServlet.EXTENSION
     }
@@ -54,13 +54,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class EmbedUrlProcessorServlet extends SlingSafeMethodsServlet {
 
     protected static final String RESOURCE_TYPE_V1 = "core/wcm/components/embed/v1/embed";
+    protected static final String RESOURCE_TYPE_V2 = "core/wcm/components/embed/v2/embed";
     protected static final String SELECTOR = "urlProcessor";
     protected static final String EXTENSION = "json";
 
     private static final String PARAM_URL = "url";
     private static final long serialVersionUID = 2187626333327104828L;
 
-    @SuppressFBWarnings(justification = "This field needs to be transient")
     private transient List<UrlProcessor> urlProcessors = new ArrayList<>();
 
     @Override

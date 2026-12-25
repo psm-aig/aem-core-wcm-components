@@ -19,6 +19,9 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
+import com.adobe.cq.wcm.core.components.models.datalayer.PageData;
+import org.apache.sling.api.resource.ModifiableValueMap;
+import org.apache.sling.api.resource.PersistenceException;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.testing.mock.osgi.MapUtil;
 import org.apache.sling.testing.mock.sling.servlet.MockSlingHttpServletRequest;
@@ -31,6 +34,7 @@ import com.adobe.cq.wcm.core.components.Utils;
 import com.adobe.cq.wcm.core.components.context.CoreComponentTestContext;
 import com.adobe.cq.wcm.core.components.models.Page;
 import com.day.cq.commons.jcr.JcrConstants;
+import com.day.cq.wcm.api.NameConstants;
 import com.day.cq.wcm.api.components.ComponentContext;
 import com.day.cq.wcm.api.designer.Design;
 import com.day.cq.wcm.api.designer.Designer;
@@ -38,7 +42,9 @@ import com.google.common.collect.Sets;
 import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 
+import static com.day.cq.wcm.api.NameConstants.PN_TEMPLATE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,7 +58,7 @@ public class PageImplTest {
     protected static final String DESIGN_PATH = "/etc/designs/mysite";
     protected static final String CSS_CLASS_NAMES_KEY = "cssClassNames";
 
-    private static final String DESING_CACHE_KEY = "io.wcm.testing.mock.aem.context.MockAemSlingBindings_design_/content/page/templated" +
+    private static final String DESIGN_CACHE_KEY = "io.wcm.testing.mock.aem.context.MockAemSlingBindings_design_/content/page/templated" +
             "-page";
     private static final String TEST_BASE = "/page";
     private static final String FN_FAVICON_ICO = "favicon.ico";
@@ -71,12 +77,15 @@ public class PageImplTest {
 
     protected final AemContext context = CoreComponentTestContext.newAemContext();
 
+    protected String testBase;
+
     @BeforeEach
     protected void setUp() {
-        internalSetup(TEST_BASE);
+        testBase = TEST_BASE;
+        internalSetup();
     }
 
-    protected void internalSetup(String testBase) {
+    protected void internalSetup() {
         this.context.load().json(testBase + CoreComponentTestContext.TEST_CONTENT_JSON, CONTENT_ROOT);
         this.context.load().json(testBase + "/test-conf.json", "/conf/coretest/settings");
         this.context.load().json(testBase + "/default-tags.json", "/content/cq:tags/default");
@@ -89,7 +98,7 @@ public class PageImplTest {
     }
 
     @Test
-    void testPage() throws ParseException {
+    protected void testPage() throws ParseException {
         context.load().binaryFile(TEST_BASE + "/static.css", DESIGN_PATH + "/static.css");
 
         Page page = getPageUnderTest(PAGE,
@@ -101,6 +110,8 @@ public class PageImplTest {
         assertEquals(page.getLastModifiedDate().getTime(), calendar.getTime());
         assertEquals("en-GB", page.getLanguage());
         assertEquals("Templated Page", page.getTitle());
+        assertEquals("Description", page.getDescription());
+        assertEquals("Brand Slug", page.getBrandSlug());
         assertEquals(DESIGN_PATH, page.getDesignPath());
         assertEquals(DESIGN_PATH + "/static.css", page.getStaticDesignPath());
         String[] keywordsArray = page.getKeywords();
@@ -110,12 +121,56 @@ public class PageImplTest {
         assertTrue(keywords.contains("one") && keywords.contains("two") && keywords.contains("three"));
         assertEquals("coretest.product-page", page.getClientLibCategories()[0]);
         assertEquals("product-page", page.getTemplateName());
-        Utils.testJSONExport(page, Utils.getTestExporterJSONPath(TEST_BASE, PAGE));
+        Utils.testJSONExport(page, Utils.getTestExporterJSONPath(testBase, PAGE));
+    }
+
+    /**
+     * Tests that the page data template is null - if the page does not
+     * have a template set - without causing NPE.
+     */
+    @Test
+    protected void testPageData_noTemplate() throws PersistenceException, ParseException {
+        context.load().binaryFile(TEST_BASE + "/static.css", DESIGN_PATH + "/static.css");
+
+        // remove the template value
+        ModifiableValueMap props = Objects.requireNonNull(
+            Optional.ofNullable((context.pageManager().getPage(PAGE)))
+                .map(com.day.cq.wcm.api.Page::getContentResource)
+                .map(r -> r.adaptTo(ModifiableValueMap.class))
+                .orElse(null)
+        );
+        props.remove(PN_TEMPLATE);
+        context.resourceResolver().commit();
+
+        PageData pageData = (PageData) getPageUnderTest(PAGE).getData();
+        assertNotNull(pageData);
+        Calendar calendar = Calendar.getInstance();
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US);
+        calendar.setTime(sdf.parse("2016-01-20T10:33:36.000+0100"));
+        assertEquals(calendar.getTime(), pageData.getLastModifiedDate());
+        assertNull(pageData.getTemplatePath());
+    }
+
+    @Test
+    protected void testPageData_noModificationDate() throws PersistenceException, ParseException {
+        // remove the lastModification value
+        ModifiableValueMap props = Objects.requireNonNull(
+                Optional.ofNullable((context.pageManager().getPage(PAGE)))
+                        .map(com.day.cq.wcm.api.Page::getContentResource)
+                        .map(r -> r.adaptTo(ModifiableValueMap.class))
+                        .orElse(null)
+        );
+        props.remove(NameConstants.PN_PAGE_LAST_MOD);
+        context.resourceResolver().commit();
+
+        PageData pageData = (PageData) getPageUnderTest(PAGE).getData();
+        assertNotNull(pageData);
+        assertNull(pageData.getLastModifiedDate());
     }
 
     @Test
     @SuppressWarnings("deprecation")
-    void testFavicons() {
+    protected void testFavicons() {
         Page page = getPageUnderTest(PAGE, DESIGN_PATH_KEY, DESIGN_PATH);
         Map<String, String> favicons = page.getFavicons();
         assertEquals(DESIGN_PATH + "/" + FN_FAVICON_ICO, favicons.get(PN_FAVICON_ICO));
@@ -127,7 +182,7 @@ public class PageImplTest {
     }
 
     @Test
-    void testDefaultDesign() {
+    protected void testDefaultDesign() {
         Page page = getPageUnderTest(PAGE);
         assertNull(page.getDesignPath());
         assertNull(page.getStaticDesignPath());
@@ -147,7 +202,7 @@ public class PageImplTest {
                     Design design = designer.getDesign(pagePath);
                     Design spyDesign = Mockito.spy(design);
                     Mockito.doReturn(propertyMap.get(DESIGN_PATH_KEY)).when(spyDesign).getPath();
-                    request.setAttribute(DESING_CACHE_KEY, spyDesign);
+                    request.setAttribute(DESIGN_CACHE_KEY, spyDesign);
                 }
             }
 

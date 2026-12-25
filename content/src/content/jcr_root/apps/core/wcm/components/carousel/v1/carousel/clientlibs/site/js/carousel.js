@@ -16,8 +16,14 @@
 (function() {
     "use strict";
 
-    var dataLayerEnabled = document.body.hasAttribute("data-cmp-data-layer-enabled");
-    var dataLayer = (dataLayerEnabled)? window.adobeDataLayer = window.adobeDataLayer || [] : undefined;
+    var containerUtils = window.CQ && window.CQ.CoreComponents && window.CQ.CoreComponents.container && window.CQ.CoreComponents.container.utils ? window.CQ.CoreComponents.container.utils : undefined;
+    if (!containerUtils) {
+        // eslint-disable-next-line no-console
+        console.warn("Tabs: container utilities at window.CQ.CoreComponents.container.utils are not available. This can lead to missing features. Ensure the core.wcm.components.commons.site.container client library is included on the page.");
+    }
+    var dataLayerEnabled;
+    var dataLayer;
+    var dataLayerName;
 
     var NS = "cmp";
     var IS = "carousel";
@@ -84,7 +90,7 @@
      *
      * @typedef {Object} CarouselConfig Represents a Carousel configuration
      * @property {HTMLElement} element The HTMLElement representing the Carousel
-     * @property {Object} options The Carousel options
+     * @property {*[]} options The Carousel options
      */
 
     /**
@@ -108,6 +114,8 @@
          * @param {CarouselConfig} config The Carousel configuration
          */
         function init(config) {
+            that._config = config;
+
             // prevents multiple initialization
             config.element.removeAttribute("data-" + NS + "-is");
 
@@ -118,12 +126,14 @@
             that._paused = false;
 
             if (that._elements.item) {
-                refreshActive();
+                initializeActive();
                 bindEvents();
                 resetAutoplayInterval();
                 refreshPlayPauseActions();
+                scrollToDeepLinkIdInCarousel();
             }
 
+            // TODO: This section is only relevant in edit mode and should move to the editor clientLib
             if (window.Granite && window.Granite.author && window.Granite.author.MessageChannel) {
                 /*
                  * Editor message handling:
@@ -131,13 +141,41 @@
                  * - check that the message data panel container type is correct and that the id (path) matches this specific Carousel component
                  * - if so, route the "navigate" operation to enact a navigation of the Carousel based on index data
                  */
-                new window.Granite.author.MessageChannel("cqauthor", window).subscribeRequestMessage("cmp.panelcontainer", function(message) {
+                window.CQ = window.CQ || {};
+                window.CQ.CoreComponents = window.CQ.CoreComponents || {};
+                window.CQ.CoreComponents.MESSAGE_CHANNEL = window.CQ.CoreComponents.MESSAGE_CHANNEL || new window.Granite.author.MessageChannel("cqauthor", window);
+                window.CQ.CoreComponents.MESSAGE_CHANNEL.subscribeRequestMessage("cmp.panelcontainer", function(message) {
                     if (message.data && message.data.type === "cmp-carousel" && message.data.id === that._elements.self.dataset["cmpPanelcontainerId"]) {
                         if (message.data.operation === "navigate") {
                             navigate(message.data.index);
                         }
                     }
                 });
+            }
+        }
+
+        /**
+         * Displays the slide containing the element that corresponds to the deep link in the URI fragment
+         * and scrolls the browser to this element.
+         */
+        function scrollToDeepLinkIdInCarousel() {
+            if (containerUtils) {
+                var deepLinkItemIdx = containerUtils.getDeepLinkItemIdx(that, "item", "item");
+                if (deepLinkItemIdx > -1) {
+                    var deepLinkItem = that._elements["item"][deepLinkItemIdx];
+                    if (deepLinkItem && that._elements["item"][that._active].id !== deepLinkItem.id) {
+                        navigateAndFocusIndicator(deepLinkItemIdx, true);
+                        // pause the carousel auto-rotation
+                        pause();
+                    }
+                    var hashId = window.location.hash.substring(1);
+                    if (hashId) {
+                        var hashItem = document.querySelector("[id='" + hashId + "']");
+                        if (hashItem) {
+                            hashItem.scrollIntoView();
+                        }
+                    }
+                }
             }
         }
 
@@ -179,7 +217,7 @@
             that._properties = {};
 
             for (var key in properties) {
-                if (properties.hasOwnProperty(key)) {
+                if (Object.prototype.hasOwnProperty.call(properties, key)) {
                     var property = properties[key];
                     var value = null;
 
@@ -208,6 +246,7 @@
          * @private
          */
         function bindEvents() {
+            window.addEventListener("hashchange", scrollToDeepLinkIdInCarousel, false);
             if (that._elements["previous"]) {
                 that._elements["previous"].addEventListener("click", function() {
                     var index = getPreviousIndex();
@@ -216,7 +255,7 @@
                         dataLayer.push({
                             event: "cmp:show",
                             eventInfo: {
-                                path: "component." + getDataLayerId(that._elements.item[index].dataset.cmpDataLayer)
+                                path: "component." + getDataLayerId(that._elements.item[index])
                             }
                         });
                     }
@@ -231,7 +270,7 @@
                         dataLayer.push({
                             event: "cmp:show",
                             eventInfo: {
-                                path: "component." + getDataLayerId(that._elements.item[index].dataset.cmpDataLayer)
+                                path: "component." + getDataLayerId(that._elements.item[index])
                             }
                         });
                     }
@@ -244,6 +283,8 @@
                     (function(index) {
                         indicators[i].addEventListener("click", function(event) {
                             navigateAndFocusIndicator(index);
+                            // pause the carousel auto-rotation
+                            pause();
                         });
                     })(i);
                 }
@@ -266,6 +307,15 @@
             if (!that._properties.autopauseDisabled) {
                 that._elements.self.addEventListener("mouseenter", onMouseEnter);
                 that._elements.self.addEventListener("mouseleave", onMouseLeave);
+            }
+
+            // for accessibility we pause animation when a element get focused
+            var items = that._elements["item"];
+            if (items) {
+                for (var j = 0; j < items.length; j++) {
+                    items[j].addEventListener("focusin", onMouseEnter);
+                    items[j].addEventListener("focusout", onMouseLeave);
+                }
             }
         }
 
@@ -409,6 +459,21 @@
         }
 
         /**
+         * Initialize {@code Carousel#_active} based on the active item of the carousel.
+         */
+        function initializeActive() {
+            var items = that._elements["item"];
+            if (items && Array.isArray(items)) {
+                for (var i = 0; i < items.length; i++) {
+                    if (items[i].classList.contains("cmp-carousel__item--active")) {
+                        that._active = i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        /**
          * Refreshes the item markup based on the current {@code Carousel#_active} index
          *
          * @private
@@ -479,8 +544,9 @@
          *
          * @private
          * @param {Number} index The index of the item to navigate to
+         * @param {Boolean} keepHash true to keep the hash in the URL, false to update it
          */
-        function navigate(index) {
+        function navigate(index, keepHash) {
             if (index < 0 || index > (that._elements["item"].length - 1)) {
                 return;
             }
@@ -488,9 +554,13 @@
             that._active = index;
             refreshActive();
 
+            if (!keepHash && containerUtils) {
+                containerUtils.updateUrlHash(that, "item", index);
+            }
+
             if (dataLayerEnabled) {
                 var carouselId = that._elements.self.id;
-                var activeItem = getDataLayerId(that._elements.item[index].dataset.cmpDataLayer);
+                var activeItem = getDataLayerId(that._elements.item[index]);
                 var updatePayload = { component: {} };
                 updatePayload.component[carouselId] = { shownItems: [activeItem] };
 
@@ -514,16 +584,17 @@
          *
          * @private
          * @param {Number} index The index of the item to navigate to
+         * @param {Boolean} keepHash true to keep the hash in the URL, false to update it
          */
-        function navigateAndFocusIndicator(index) {
-            navigate(index);
+        function navigateAndFocusIndicator(index, keepHash) {
+            navigate(index, keepHash);
             focusWithoutScroll(that._elements["indicator"][index]);
 
             if (dataLayerEnabled) {
                 dataLayer.push({
                     event: "cmp:show",
                     eventInfo: {
-                        path: "component." + getDataLayerId(that._elements.item[index].dataset.cmpDataLayer)
+                        path: "component." + getDataLayerId(that._elements.item[index])
                     }
                 });
             }
@@ -546,9 +617,9 @@
                 var indicators = that._elements["indicators"];
                 if (indicators !== document.activeElement && indicators.contains(document.activeElement)) {
                     // if an indicator has focus, ensure we switch focus following navigation
-                    navigateAndFocusIndicator(getNextIndex());
+                    navigateAndFocusIndicator(getNextIndex(), true);
                 } else {
-                    navigate(getNextIndex());
+                    navigate(getNextIndex(), true);
                 }
             }, that._properties.delay);
         }
@@ -585,46 +656,21 @@
     }
 
     /**
-     * Reads options data from the Carousel wrapper element, defined via {@code data-cmp-*} data attributes
-     *
-     * @private
-     * @param {HTMLElement} element The Carousel element to read options data from
-     * @returns {Object} The options read from the component data attributes
-     */
-    function readData(element) {
-        var data = element.dataset;
-        var options = [];
-        var capitalized = IS;
-        capitalized = capitalized.charAt(0).toUpperCase() + capitalized.slice(1);
-        var reserved = ["is", "hook" + capitalized];
-
-        for (var key in data) {
-            if (data.hasOwnProperty(key)) {
-                var value = data[key];
-
-                if (key.indexOf(NS) === 0) {
-                    key = key.slice(NS.length);
-                    key = key.charAt(0).toLowerCase() + key.substring(1);
-
-                    if (reserved.indexOf(key) === -1) {
-                        options[key] = value;
-                    }
-                }
-            }
-        }
-
-        return options;
-    }
-
-    /**
      * Parses the dataLayer string and returns the ID
      *
      * @private
-     * @param {String} componentDataLayer the dataLayer string
+     * @param {HTMLElement} item the accordion item
      * @returns {String} dataLayerId or undefined
      */
-    function getDataLayerId(componentDataLayer) {
-        return Object.keys(JSON.parse(componentDataLayer))[0];
+    function getDataLayerId(item) {
+        if (item) {
+            if (item.dataset.cmpDataLayer) {
+                return Object.keys(JSON.parse(item.dataset.cmpDataLayer))[0];
+            } else {
+                return item.id;
+            }
+        }
+        return null;
     }
 
     /**
@@ -633,9 +679,15 @@
      * @private
      */
     function onDocumentReady() {
+        dataLayerEnabled = document.body.hasAttribute("data-cmp-data-layer-enabled");
+        if (dataLayerEnabled) {
+            dataLayerName = document.body.getAttribute("data-cmp-data-layer-name") || "adobeDataLayer";
+            dataLayer = window[dataLayerName] = window[dataLayerName] || [];
+        }
+
         var elements = document.querySelectorAll(selectors.self);
         for (var i = 0; i < elements.length; i++) {
-            new Carousel({ element: elements[i], options: readData(elements[i]) });
+            new Carousel({ element: elements[i], options: CMP.utils.readData(elements[i], IS) });
         }
 
         var MutationObserver = window.MutationObserver || window.WebKitMutationObserver || window.MozMutationObserver;
@@ -649,7 +701,7 @@
                         if (addedNode.querySelectorAll) {
                             var elementsArray = [].slice.call(addedNode.querySelectorAll(selectors.self));
                             elementsArray.forEach(function(element) {
-                                new Carousel({ element: element, options: readData(element) });
+                                new Carousel({ element: element, options: CMP.utils.readData(element, IS) });
                             });
                         }
                     });
@@ -664,10 +716,13 @@
         });
     }
 
-    if (document.readyState !== "loading") {
-        onDocumentReady();
-    } else {
-        document.addEventListener("DOMContentLoaded", onDocumentReady);
+    var documentReady = document.readyState !== "loading" ? Promise.resolve() : new Promise(function(resolve) {
+        document.addEventListener("DOMContentLoaded", resolve);
+    });
+    Promise.all([documentReady]).then(onDocumentReady);
+
+    if (containerUtils) {
+        window.addEventListener("load", containerUtils.scrollToAnchor, false);
     }
 
 }());

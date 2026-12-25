@@ -20,19 +20,22 @@
     var NN_PREFIX = "item_";
     var PN_PANEL_TITLE = "cq:panelTitle";
     var PN_RESOURCE_TYPE = "sling:resourceType";
-    var POST_SUFFIX = ".container.html";
+    var PN_COPY_FROM = "./@CopyFrom";
 
     var selectors = {
         self: "[data-cmp-is='childrenEditor']",
+        order: "[data-cmp-hook-childreneditor='order']",
+        delete: "[data-cmp-hook-childreneditor='delete']",
         add: "[data-cmp-hook-childreneditor='add']",
         insertComponentDialog: {
             self: "coral-dialog.InsertComponentDialog",
-            selectList: "coral-selectlist"
+            selectList: ".InsertComponentDialog-list"
         },
         item: {
             icon: "[data-cmp-hook-childreneditor='itemIcon']",
             input: "[data-cmp-hook-childreneditor='itemTitle']",
-            hiddenInput: "[data-cmp-hook-childreneditor='itemResourceType']"
+            hiddenItemResourceType: "[data-cmp-hook-childreneditor='itemResourceType']",
+            hiddenItemTemplatePath: "[data-cmp-hook-childreneditor='itemTemplatePath']"
         }
     };
 
@@ -69,7 +72,7 @@
                             var component = item.querySelector(selectors.item.icon + " [title]").getAttribute("title");
                             var title = item.querySelector(selectors.item.input);
                             var name = (title && title.name) ? title.name.match(".?/?(.+)/.*")[1] : "";
-                            var description = component + ((title && title.value) ? ": " + title.value : "");
+                            var description = Granite.I18n.get(component) + ((title && title.value) ? ": " + Granite.I18n.get(title.value) : "");
                             items.push({
                                 name: name,
                                 description: description
@@ -94,19 +97,8 @@
              * @returns {Promise} The promise for completion handling
              */
             update: function() {
-                var url = this._path + POST_SUFFIX;
-
                 this._processChildren();
-
-                return $.ajax({
-                    type: "POST",
-                    url: url,
-                    async: false,
-                    data: {
-                        "delete": this._deletedChildren,
-                        "order": this._orderedChildren
-                    }
-                });
+                return $.Deferred().resolve();
             },
 
             /**
@@ -117,6 +109,8 @@
             _init: function() {
                 this._elements.self = this._config.el;
                 this._elements.add = this._elements.self.querySelectorAll(selectors.add)[0];
+                this._elements.order = this._elements.self.querySelectorAll(selectors.order)[0];
+                this._elements.delete = this._elements.self.querySelectorAll(selectors.delete)[0];
                 this._path = this._elements.self.dataset["containerPath"];
 
                 // store a reference to the Children Editor object
@@ -169,6 +163,19 @@
             _bindEvents: function() {
                 var that = this;
 
+                function getSelectListChangeEvent(onCloud) {
+                    return (onCloud ? "click" : "coral-selectlist:change");
+                }
+
+                function getSelectListSelector(onCloud) {
+                    return (onCloud ? "coral-list-item" : null);
+                }
+
+                function getSelectListItems(event, onCloud) {
+                    return (onCloud ? ns.components.find(event.target.closest("coral-list-item").value)
+                        : ns.components.find(event.detail.selection.value));
+                }
+
                 if (ns) {
                     Coral.commons.ready(that._elements.add, function() {
                         that._elements.add.on("click", function() {
@@ -183,20 +190,25 @@
 
                                 var insertComponentDialog = $(document).find(selectors.insertComponentDialog.self)[0];
                                 var selectList = insertComponentDialog.querySelectorAll(selectors.insertComponentDialog.selectList)[0];
+                                var onCloud = selectList.toString() === "Coral.List";
 
                                 // next frame to ensure we remove the default event handler
                                 Coral.commons.nextFrame(function() {
-                                    selectList.off("coral-selectlist:change");
-                                    selectList.on("coral-selectlist:change" + NS, function(event) {
+
+                                    selectList.off(getSelectListChangeEvent(onCloud));
+                                    selectList.on(getSelectListChangeEvent(onCloud) + NS, getSelectListSelector(onCloud), function(event) {
                                         var resourceType = "";
                                         var componentTitle = "";
-
+                                        var templatePath = "";
+                                        var components = "";
                                         insertComponentDialog.hide();
 
-                                        var components = ns.components.find(event.detail.selection.value);
+                                        components = getSelectListItems(event, onCloud);
+
                                         if (components.length > 0) {
                                             resourceType = components[0].getResourceType();
                                             componentTitle = components[0].getTitle();
+                                            templatePath = components[0].getTemplatePath();
 
                                             var item = that._elements.self.items.add(new Coral.Multifield.Item());
 
@@ -209,9 +221,14 @@
                                                 input.name = "./" + name + "/" + PN_PANEL_TITLE;
                                                 input.placeholder = Granite.I18n.get(componentTitle);
 
-                                                var hiddenInput = item.querySelectorAll(selectors.item.hiddenInput)[0];
-                                                hiddenInput.value = resourceType;
-                                                hiddenInput.name = "./" + name + "/" + PN_RESOURCE_TYPE;
+                                                var hiddenItemResourceType = item.querySelectorAll(selectors.item.hiddenItemResourceType)[0];
+                                                hiddenItemResourceType.value = resourceType;
+                                                hiddenItemResourceType.name = "./" + name + "/" + PN_RESOURCE_TYPE;
+                                                if (templatePath) {
+                                                    var hiddenItemTemplatePath = item.querySelectorAll(selectors.item.hiddenItemTemplatePath)[0];
+                                                    hiddenItemTemplatePath.value = templatePath;
+                                                    hiddenItemTemplatePath.name = "./" + name + "/" + PN_COPY_FROM;
+                                                }
 
                                                 var itemIcon = item.querySelectorAll(selectors.item.icon)[0];
                                                 var icon = that._renderIcon(components[0]);
@@ -222,10 +239,9 @@
                                         }
                                     });
                                 });
-
                                 // unbind events on dialog close
-                                channel.one("dialog-closed", function() {
-                                    selectList.off("coral-selectlist:change" + NS);
+                                channel.one("coral-overlay:beforeclose", function() {
+                                    selectList.off(getSelectListChangeEvent(onCloud) + NS);
                                 });
                             }
                         });
@@ -235,19 +251,21 @@
                     that._elements.add.parentNode.removeChild(that._elements.add);
                 }
 
-                Coral.commons.ready(that._elements.self, function() {
+                Coral.commons.ready(that._elements.self, function(item) {
+                    // coral-collection:remove event is triggered either when the element is removed
+                    // or when the element is moved/reordered (in that case we'll temporarily remove it
+                    // and it will be added back by the subsequent coral-collection:add event)
                     that._elements.self.on("coral-collection:remove", function(event) {
-                        var name = event.detail.item.dataset["name"];
-                        that._deletedChildren.push(name);
+                        const elementToDelete = event.detail.item.dataset["name"];
+                        that._deletedChildren.push(elementToDelete);
                     });
 
+                    // coral-collection:add event is triggered either when the new element is added
+                    // or when the element is moved/reordered (in that case we'll add back the temporarily
+                    // removed element, hence we have to remove that element from the deleted list)
                     that._elements.self.on("coral-collection:add", function(event) {
-                        var name = event.detail.item.dataset["name"];
-                        var index = that._deletedChildren.indexOf(name);
-
-                        if (index > -1) {
-                            that._deletedChildren.splice(index, 1);
-                        }
+                        const elementToAdd = event.detail.item.dataset["name"];
+                        that._deletedChildren = that._deletedChildren.filter(elementToDelete => elementToDelete !== elementToAdd);
                     });
                 });
             },
@@ -265,6 +283,8 @@
                     var name = items[i].dataset["name"];
                     this._orderedChildren.push(name);
                 }
+                this._elements.order.value = this._orderedChildren.join();
+                this._elements.delete.value = this._deletedChildren.join();
             }
         };
     })();
@@ -274,9 +294,12 @@
      */
     channel.on("foundation-contentloaded", function(event) {
         $(event.target).find(selectors.self).each(function() {
-            new ChildrenEditor({
-                el: this
-            });
+            // prevent multiple initialization
+            if ($(this).data("childrenEditor") === undefined) {
+                new ChildrenEditor({
+                    el: this
+                });
+            }
         });
     });
 
@@ -290,13 +313,9 @@
             var el = form.querySelectorAll(selectors.self)[0];
             var childrenEditor = $(el).data("childrenEditor");
             if (childrenEditor) {
-                return {
-                    post: function() {
-                        return childrenEditor.update();
-                    }
-                };
+                return childrenEditor.update();
             } else {
-                return {};
+                return $.Deferred().resolve();
             }
         }
     });

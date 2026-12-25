@@ -42,7 +42,7 @@ import com.day.cq.wcm.foundation.forms.FormsHandlingServletHelper;
 import com.day.cq.wcm.foundation.security.SaferSlingPostValidator;
 
 /**
- * This form handling servlet accepts POSTs to a form container
+ * This form handling servlet accepts POSTs to a core form container
  * but only if the selector "form" and the extension "html" is used.
  */
 @SuppressWarnings("serial")
@@ -68,7 +68,7 @@ public class CoreFormHandlingServlet
 
     @ObjectClassDefinition(
             name = "Core Form Handling Servlet",
-            description = "Accepts posting to a form container component and performs validations"
+            description = "Accepts posting to a core form container component and performs validations"
     )
     @interface Configuration {
         @AttributeDefinition(
@@ -110,6 +110,11 @@ public class CoreFormHandlingServlet
     @Override
     protected void doPost(@NotNull SlingHttpServletRequest request, @NotNull final SlingHttpServletResponse response)
             throws ServletException, IOException {
+        // response will have content type text/html since it is represented by a JSP without another content type set
+        // JSPs have this content type by default
+        // So set this content type in advance inside response, in order to avoid breaking request dispatcher contract
+        // More info https://jakarta.ee/specifications/servlet/4.0/apidocs/javax/servlet/requestdispatcher#include-javax.servlet.ServletRequest-javax.servlet.ServletResponse-
+        response.setContentType("text/html");
         formsHandlingServletHelper.doPost(request, response);
     }
 

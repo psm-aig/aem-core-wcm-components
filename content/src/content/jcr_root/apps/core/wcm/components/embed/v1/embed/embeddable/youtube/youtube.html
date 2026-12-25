@@ -13,10 +13,15 @@
   ~ See the License for the specific language governing permissions and
   ~ limitations under the License.
   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/-->
-<iframe data-sly-test="${properties.youtubeVideoId}"
-        width="${properties.youtubeWidth || '100%' @ context='scriptString'}"
-        height="${properties.youtubeHeight || 390 @ context='scriptString'}"
-        src="${'https://www.youtube.com/embed/{0}?origin={1}://{2}' @ format=[properties.youtubeVideoId, request.scheme, request.serverName]}"
-        frameborder="0"
-        allowfullscreen
-        aria-label="${'YouTube Video' @ i18n}"></iframe>
+
+<sly data-sly-use.youTube="com.adobe.cq.wcm.core.components.models.embeddable.YouTube"
+     data-sly-use.fixedTemplate="youtubefixed.html"
+     data-sly-use.responsiveTemplate="youtuberesponsive.html">
+  <sly data-sly-test="${!youtube.empty}">
+    <sly data-sly-test="${!youtube.layout || youtube.layout!='responsive'}"
+         data-sly-call="${fixedTemplate.youtube @ youtube=youtube}"></sly>
+
+    <sly data-sly-test="${youtube.layout=='responsive'}"
+         data-sly-call="${responsiveTemplate.youtube @ youtube=youtube}"></sly>
+  </sly>
+</sly>

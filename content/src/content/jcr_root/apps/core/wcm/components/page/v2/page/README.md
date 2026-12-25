@@ -20,6 +20,7 @@ Extensible page component written in HTL.
 ## Features
 * Editable templates
 * SEO meta title, tagging and language definition
+* Canonical link, alternate language links and robots tags
 * Page title, subtitle, description and thumbnail
 * Navigation title, or hide from navigation
 * Vanity URL, page alias and redirection
@@ -27,6 +28,8 @@ Extensible page component written in HTL.
 * Blueprints and live copy
 * Closed user groups and permissions
 * Cloud services
+* [PWA support](https://experienceleague.adobe.com/docs/experience-manager-cloud-service/sites/authoring/features/enable-pwa.html)
+* Structured Data (JSON-LD) injection in the page head
 
 ## Loading of CSS/JS
 The page component automatically loads certain client libraries in the head section and at the end of the body section
@@ -39,6 +42,25 @@ libsScript from all referenced [cloud service configurations](https://docs.adobe
 `<clientlibs>` being set in component policy | only if `<clientlibs>` is set | CSS | Head
 `<designpath>.css` | only if design is set for current page | CSS | Head
 `<clientlibs>` being set in component policy | only if `<clientlibs>` is set. Categories duplicated in `<clientlibsJsHead>` are only loaded in the page head. | JS | Body
+
+### Loading of Context-Aware CSS/JS
+The page component also supports loading developer-defined context-aware CSS, Javascript or `meta` tags. This is done by creating a [context-aware resource](https://sling.apache.org/documentation/bundles/context-aware-configuration/context-aware-configuration.html#context-aware-resources) for `com.adobe.cq.wcm.core.components.config.HtmlPageItemsConfig` with the following structure:
+
+```
+com.adobe.cq.wcm.core.components.config.HtmlPageItemsConfig
+    - prefixPath="/some/path"
+    + item01
+        - element=["link"|"script"|"meta"]
+        - location=["header"|"footer"]
+        + attributes
+            - attributeName01="attributeValue01"
+            - attributeName02="attributeValue02"
+            ...
+    + item02
+        ...
+    ...
+```
+These items will be loaded in the header or footer of the page, depending on the configured `location`. The attribute names should match supported HTML attributes for [link](https://www.w3schools.com/tags/tag_link.asp), [script](https://www.w3schools.com/tags/tag_script.asp) and [meta](https://www.w3schools.com/tags/tag_meta.asp).
 
 ## Use Object
 The Page component uses the following use objects:
@@ -53,6 +75,7 @@ The following configuration properties are used:
 2. `./clientlibsJsHead` - allows definition of client libraries for which JavaScript is specifically intended to be loaded
 in the document head (JavaScript only) of pages associated with this policy configuration
 3. `./appResourcesClientlib` - allows definition of the client library that is used to serve web resources such as favicons
+4. `./renderAlternateLanguageLinks` - toggles on/off the rendering of links to alternate language versions of the page in its head
 
 ## Edit Dialog Properties
 The following properties are written to JCR for this Page component and are expected to be available as `Resource` properties:
@@ -81,6 +104,7 @@ media
 21. `./cq:contextHubSegmentsPath` - defines the Context Path Segments Path.
 22. `./mainContentSelector` - defines the ID of the main content element of the page (used by the "skip to main content" accessibility feature).
 23. `./id` - defines the component HTML ID attribute.
+24. `./cq:structuredData` - defines a list of JSON-LD blocks rendered as `<script type="application/ld+json">` tags in the page `<head>`.
 
 ## Web Resources Client Library
 A web resources client library can be defined at the template level (see `./appResourcesClientlib` component policy configuration).

@@ -15,12 +15,17 @@
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 package com.adobe.cq.wcm.core.components.models;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
+import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.osgi.annotation.versioning.ConsumerType;
 
-import com.adobe.cq.export.json.ComponentExporter;
+import com.adobe.cq.wcm.core.components.commons.link.Link;
+import com.adobe.cq.wcm.core.components.models.datalayer.ImageData;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 /**
@@ -32,11 +37,33 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 public interface Image extends Component {
 
     /**
+     * Name of the resource property that will indicate if the image is inherited from the featured image of the page.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.23.0
+     */
+    String PN_IMAGE_FROM_PAGE_IMAGE = "imageFromPageImage";
+
+    /**
+     * Name of the resource property that will indicate if the value of the {@code alt} attribute should be inherited
+     * from the featured image of the page.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.23.0
+     */
+    String PN_ALT_VALUE_FROM_PAGE_IMAGE = "altValueFromPageImage";
+
+    /**
      * Name of the configuration policy property that will store the allowed rendition widths for an image.
      *
      * @since com.adobe.cq.wcm.core.components.models 11.0.0
      */
     String PN_DESIGN_ALLOWED_RENDITION_WIDTHS = "allowedRenditionWidths";
+
+    /**
+     * Name of the configuration policy property that will store the sizes attribute for a responsive image.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.26.0
+     */
+    String PN_DESIGN_SIZES = "sizes";
 
     /**
      * Name of the configuration policy property that will store the image quality for an image.
@@ -78,6 +105,13 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0
      */
     String PN_DISPLAY_POPUP_TITLE = "displayPopupTitle";
+
+    /**
+     * Name of the resource property that will indicate if the image component should render an external image resource.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.27.0
+     */
+    String PN_EXTERNAL_IMAGE_RESOURCE_PATH = "externalImageResourcePath";
 
     /**
      * Name of the JSON property that will store the smart sizes for smart loading.
@@ -137,14 +171,24 @@ public interface Image extends Component {
     String PN_FLIP_VERTICAL = "imageFlipVertical";
 
     /**
+     * Name of the resource property that will indicate if the current image should has Image Modifiers settings.
+     */
+    String PN_IMAGE_MODIFIERS = "imageModifers";
+
+    /**
+     * Name of the resource property that will indicate imageServerUrl.
+     */
+    String PN_IMAGE_SERVER_URL = "imageServerUrl";
+
+    /**
      * Name of the resource property that defines areas of an image map.
-     *
+     * <p>
      * The property stores map areas as follows:
      * [area1][area2][...]
-     *
+     * <p>
      * Area format:
      * [SHAPE(COORDINATES)"HREF"|"TARGET"|"ALT"|(RELATIVE_COORDINATES)]
-     *
+     * <p>
      * Example:
      * [rect(0,0,10,10)"http://www.adobe.com"|"_self"|"alt"|(0,0,0.8,0.8)][circle(10,10,10)"http://www.adobe.com"|"_self"|"alt"|(0.8,0.8,0.8)]
      *
@@ -153,13 +197,32 @@ public interface Image extends Component {
     String PN_MAP = "imageMap";
 
     /**
+     * Name of the configuration policy property that controls whether Dynamic Media features are used by Core component.
+     */
+    String PN_DESIGN_DYNAMIC_MEDIA_ENABLED = "enableDmFeatures";
+
+    /**
+     * Name of the configuration policy property that controls whether assets will be delivered through Dynamic Media.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.25.0
+     */
+    String PN_DESIGN_ASSET_DELIVERY_ENABLED = "enableAssetDelivery";
+
+    /**
+     * Name of the configuration policy property that will be used for resizing the base images, the ones from {@code src} attribute.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.23.0
+     */
+    String PN_DESIGN_RESIZE_WIDTH = "resizeWidth";
+
+    /**
      * Returns the value for the {@code src} attribute of the image.
      *
      * @return the image's URL
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default String getSrc() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -169,7 +232,21 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default String getAlt() {
-        throw new UnsupportedOperationException();
+        return null;
+    }
+
+    /**
+     * Returns a Map with attributes for HTML {@code img} tag if the attributes have a non-empty value.
+     * If an attribute has empty value the attribute is not added to the map.
+     * Currently only alt is returned by this method in order to properly render alt="" in HTL.
+     *
+     * @return {@link Map} with HTML-specific {@code img} attributes with non-empty values*
+     * @since com.adobe.cq.wcm.core.components.models 12.30.0
+     */
+    @NotNull
+    default Map<String, String> getHtmlAttributes() {
+        final String alt = getAlt();
+        return StringUtils.isBlank(alt) ? Collections.emptyMap() : Collections.singletonMap("alt", alt);
     }
 
     /**
@@ -179,7 +256,7 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default String getTitle() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -189,7 +266,17 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.4.0;
      */
     default String getUuid() {
-        throw new UnsupportedOperationException();
+        return null;
+    }
+
+    /**
+     * Returns the image's link.
+     *
+     * @return the image's link.
+     * @since com.adobe.cq.wcm.core.components.models 12.20.0
+     */
+    default Link getImageLink() {
+        return null;
     }
 
     /**
@@ -197,9 +284,11 @@ public interface Image extends Component {
      *
      * @return the image's link URL, if one was set, or {@code null}
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
+     * @deprecated Please use {@link #getImageLink()}
      */
+    @Deprecated
     default String getLink() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -210,7 +299,7 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 11.0.0; marked <code>default</code> in 12.1.0
      */
     default boolean displayPopupTitle() {
-        throw new UnsupportedOperationException();
+        return false;
     }
 
     /**
@@ -221,7 +310,7 @@ public interface Image extends Component {
      */
     @JsonIgnore
     default String getFileReference() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -240,7 +329,7 @@ public interface Image extends Component {
     @Deprecated
     @JsonIgnore
     default String getJson() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -252,7 +341,19 @@ public interface Image extends Component {
      */
     @NotNull
     default int[] getWidths() {
-        throw new UnsupportedOperationException();
+        return new int[]{};
+    }
+
+    /**
+     * Returns the media condition to indicate which image widths should be used, configured through the {@link #PN_DESIGN_SIZES}
+     * content policy.
+     *
+     * @return the sizes media condition
+     * @since com.adobe.cq.wcm.core.components.models 12.26.0
+     */
+    @Nullable
+    default String getSizes() {
+        return null;
     }
 
     /**
@@ -263,7 +364,7 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.2.0
      */
     default String getSrcUriTemplate() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -273,7 +374,39 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.2.0
      */
     default boolean isLazyEnabled() {
-        throw new UnsupportedOperationException();
+        return false;
+    }
+
+    /**
+     * Returns the value for the {@code srcset} html attribute of the image.
+     *
+     * @return the value of the {@code srcset} attribute, if one was set, or {@code null}.
+     * @since com.adobe.cq.wcm.core.components.models 12.21.0
+     */
+    default String getSrcset() {
+        return null;
+    }
+
+    /**
+     * Returns the width of the base DAM asset image, the one from the {@code src} attribute.
+     * It will be used as value for the {@code width} attribute of the image, only if the image is a DAM asset and is not SVG.
+     *
+     * @return the width of the base DAM asset image, the one from the {@code src} attribute.
+     * @since com.adobe.cq.wcm.core.components.models 12.21.0;
+     */
+    default String getWidth() {
+        return null;
+    }
+
+    /**
+     * Returns the height of the base DAM asset image, the one from the {@code src} attribute.
+     * It will be used as value for the {@code height} attribute of the image, only if the image is a DAM asset and is not SVG.
+     *
+     * @return the height of the base DAM asset image, the one from the {@code src} attribute.
+     * @since com.adobe.cq.wcm.core.components.models 12.21.0;
+     */
+    default String getHeight() {
+        return null;
     }
 
     /**
@@ -283,7 +416,7 @@ public interface Image extends Component {
      * @return The number of pixels.
      */
     default int getLazyThreshold() {
-        throw new UnsupportedOperationException();
+        return 0;
     }
 
     /**
@@ -293,17 +426,7 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.4.0
      */
     default List<ImageArea> getAreas() {
-        throw new UnsupportedOperationException();
-    }
-
-    /**
-     * @see ComponentExporter#getExportedType()
-     * @since com.adobe.cq.wcm.core.components.models 12.2.0
-     */
-    @NotNull
-    @Override
-    default String getExportedType() {
-        throw new UnsupportedOperationException();
+        return null;
     }
 
     /**
@@ -313,6 +436,19 @@ public interface Image extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.11.0
      */
     default boolean isDecorative() {
-        throw new UnsupportedOperationException();
+        return false;
     }
+
+    default String getSmartCropRendition() {
+        return null;
+    }
+
+    default boolean isDmImage() {
+        return false;
+    }
+
+    default ImageData getComponentData() {
+        return null;
+    }
+
 }

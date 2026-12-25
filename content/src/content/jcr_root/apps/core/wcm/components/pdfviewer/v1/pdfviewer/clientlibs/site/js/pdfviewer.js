@@ -18,7 +18,7 @@
 
     var NS = "cmp";
     var IS = "pdfviewer";
-    var SDK_URL = "https://documentcloud.adobe.com/view-sdk/main.js";
+    var SDK_URL = "https://acrobatservices.adobe.com/view-sdk/viewer.js";
     var SDK_READY_EVENT = "adobe_dc_view_sdk.ready";
 
     var selectors = {
@@ -48,7 +48,7 @@
             if (window.AdobeDC && window.AdobeDC.View) {
                 dcView(component);
             } else {
-                document.addEventListener(SDK_READY_EVENT, function () {
+                document.addEventListener(SDK_READY_EVENT, function() {
                     dcView(component);
                 });
             }
@@ -56,14 +56,15 @@
     }
 
     function dcView(component) {
-        var adobeDCView = new AdobeDC.View({
+        var adobeDCView = new window.AdobeDC.View({
             clientId: component.dataset.cmpClientId,
-            divId: component.id + '-content',
-            reportSuiteId: component.dataset.cmpReportSuiteId
+            divId: component.id + "-content",
+            reportSuiteId: component.dataset.cmpReportSuiteId,
+            locale: typeof Granite !== "undefined" && Granite && Granite.I18n ? Granite.I18n.getLocale() : navigator.language || navigator.userLanguage
         });
         adobeDCView.previewFile({
-            content:{location: {url: component.dataset.cmpDocumentPath}},
-            metaData:{fileName: component.dataset.cmpDocumentFileName}
+            content: { location: { url: component.dataset.cmpDocumentPath } },
+            metaData: { fileName: component.dataset.cmpDocumentFileName }
         }, JSON.parse(component.dataset.cmpViewerConfigJson));
     }
 

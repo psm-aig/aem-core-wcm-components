@@ -13,8 +13,7 @@
  ~ See the License for the specific language governing permissions and
  ~ limitations under the License.
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
-/* global jQuery */
-(function($) {
+(function($, Granite) {
     "use strict";
 
     var dialogContentSelector = ".cmp-teaser__editor";
@@ -24,7 +23,9 @@
     var titleTextfieldSelector = 'input[name="./jcr:title"]';
     var descriptionCheckboxSelector = 'coral-checkbox[name="./descriptionFromPage"]';
     var descriptionTextfieldSelector = '.cq-RichText-editable[name="./jcr:description"]';
+    var titleTypeSelectElementSelector = "coral-select[name='./titleType']";
     var linkURLSelector = '[name="./linkURL"]';
+    var linkTargetSelector = '.cmp-link-target [name="./linkTarget"]';
     var CheckboxTextfieldTuple = window.CQ.CoreComponents.CheckboxTextfieldTuple.v1;
     var actionsEnabled;
     var titleTuple;
@@ -37,63 +38,80 @@
         var dialogContent = $dialogContent.length > 0 ? $dialogContent[0] : undefined;
 
         if (dialogContent) {
-            titleTuple = new CheckboxTextfieldTuple(dialogContent, titleCheckboxSelector, titleTextfieldSelector);
-            descriptionTuple = new CheckboxTextfieldTuple(dialogContent, descriptionCheckboxSelector, descriptionTextfieldSelector, true);
-
-            var rteInstance = $(descriptionTextfieldSelector).data("rteinstance");
-            // wait for the description textfield rich text editor to signal start before initializing.
-            // Ensures that any state adjustments made here will not be overridden.
-            if (rteInstance && rteInstance.isActive) {
-                toggleInputs($dialogContent);
-                retrievePageInfo($dialogContent);
+            var $descriptionTextfield = $(descriptionTextfieldSelector);
+            if ($descriptionTextfield.length) {
+                if (!$descriptionTextfield[0].hasAttribute("aria-labelledby")) {
+                    associateDescriptionTextFieldWithLabel($descriptionTextfield[0]);
+                }
+                var rteInstance = $descriptionTextfield.data("rteinstance");
+                // wait for the description textfield rich text editor to signal start before initializing.
+                // Ensures that any state adjustments made here will not be overridden.
+                if (rteInstance && rteInstance.isActive) {
+                    init(e, $dialog, $dialogContent, dialogContent);
+                } else {
+                    $descriptionTextfield.on("editing-start", function() {
+                        init(e, $dialog, $dialogContent, dialogContent);
+                    });
+                }
             } else {
-                $(descriptionTextfieldSelector).on("editing-start", function() {
-                    toggleInputs($dialogContent);
-                    retrievePageInfo($dialogContent);
-                });
+                // init without description field
+                init(e, $dialog, $dialogContent, dialogContent);
             }
-
-            var $linkURLField = $dialogContent.find(linkURLSelector);
-            if ($linkURLField.length) {
-                linkURL = $linkURLField.adaptTo("foundation-field").getValue();
-                $linkURLField.on("change", function() {
-                    linkURL = $linkURLField.adaptTo("foundation-field").getValue();
-                    retrievePageInfo($dialogContent);
-                });
-            }
-
-            var $actionsEnabledCheckbox = $dialogContent.find(actionsEnabledCheckboxSelector);
-            if ($actionsEnabledCheckbox.size() > 0) {
-                actionsEnabled = $actionsEnabledCheckbox.adaptTo("foundation-field").getValue() === "true";
-                $actionsEnabledCheckbox.on("change", function(e) {
-                    actionsEnabled = $(e.target).adaptTo("foundation-field").getValue() === "true";
-                    toggleInputs($dialogContent);
-                    retrievePageInfo($dialogContent);
-                });
-
-                var $actionsMultifield = $dialogContent.find(actionsMultifieldSelector);
-                $actionsMultifield.on("change", function(event) {
-                    var $target = $(event.target);
-                    if ($target.is("coral-multifield") && event.target.items && event.target.items.length === 0) {
-                        actionsEnabled = false;
-                        $actionsEnabledCheckbox.adaptTo("foundation-field").setValue(false);
-                        toggleInputs($dialogContent);
-                    } else if ($target.is("foundation-autocomplete")) {
-                        updateText($target);
-                    }
-                    retrievePageInfo($dialogContent);
-                });
-            }
+            manageTitleTypeSelectDropdownFieldVisibility(dialogContent);
         }
     });
+
+    // Initialize all fields once both the dialog and the description textfield RTE have loaded
+    function init(e, $dialog, $dialogContent, dialogContent) {
+        titleTuple = new CheckboxTextfieldTuple(dialogContent, titleCheckboxSelector, titleTextfieldSelector, false);
+        descriptionTuple = new CheckboxTextfieldTuple(dialogContent, descriptionCheckboxSelector, descriptionTextfieldSelector, true);
+        retrievePageInfo($dialogContent);
+
+        var $linkURLField = $dialogContent.find(linkURLSelector);
+        if ($linkURLField.length) {
+            linkURL = $linkURLField.adaptTo("foundation-field").getValue();
+            $linkURLField.on("change", function() {
+                linkURL = $linkURLField.adaptTo("foundation-field").getValue();
+                retrievePageInfo($dialogContent);
+            });
+        }
+
+        var $actionsEnabledCheckbox = $dialogContent.find(actionsEnabledCheckboxSelector);
+        if ($actionsEnabledCheckbox.size() > 0) {
+            actionsEnabled = $actionsEnabledCheckbox.adaptTo("foundation-field").getValue() === "true";
+            $actionsEnabledCheckbox.on("change", function(e) {
+                actionsEnabled = $(e.target).adaptTo("foundation-field").getValue() === "true";
+                toggleInputs($dialogContent);
+                retrievePageInfo($dialogContent);
+            });
+
+            var $actionsMultifield = $dialogContent.find(actionsMultifieldSelector);
+            $actionsMultifield.on("change", function(event) {
+                var $target = $(event.target);
+                if ($target.is("coral-multifield") && event.target.items && event.target.items.length === 0) {
+                    actionsEnabled = false;
+                    $actionsEnabledCheckbox.adaptTo("foundation-field").setValue(false);
+                    toggleInputs($dialogContent);
+                } else if ($target.is("foundation-autocomplete")) {
+                    updateText($target);
+                }
+                retrievePageInfo($dialogContent);
+            });
+        }
+        toggleInputs($dialogContent);
+    }
 
     function toggleInputs(dialogContent) {
         var $actionsMultifield = dialogContent.find(actionsMultifieldSelector);
         var linkURLField = dialogContent.find(linkURLSelector).adaptTo("foundation-field");
+        var linkTargetField = dialogContent.find(linkTargetSelector).adaptTo("foundation-field");
         var actions = $actionsMultifield.adaptTo("foundation-field");
         if (linkURLField && actions) {
             if (actionsEnabled) {
                 linkURLField.setDisabled(true);
+                if (linkTargetField) {
+                    linkTargetField.setDisabled(true);
+                }
                 actions.setDisabled(false);
                 if ($actionsMultifield.size() > 0) {
                     var actionsMultifield = $actionsMultifield[0];
@@ -113,6 +131,9 @@
                 }
             } else {
                 linkURLField.setDisabled(false);
+                if (linkTargetField) {
+                    linkTargetField.setDisabled(false);
+                }
                 actions.setDisabled(true);
                 toggleActionItems($actionsMultifield, true);
             }
@@ -122,12 +143,20 @@
     function toggleActionItems(actionsMultifield, disabled) {
         actionsMultifield.find("coral-multifield-item").each(function(ix, item) {
             var linkField = $(item).find("[data-cmp-teaser-v1-dialog-edit-hook='actionLink']").adaptTo("foundation-field");
+            var targetField = $(item).find("[data-cmp-teaser-v1-dialog-edit-hook='actionTarget']").adaptTo("foundation-field");
             var textField = $(item).find("[data-cmp-teaser-v1-dialog-edit-hook='actionTitle']").adaptTo("foundation-field");
             if (disabled && linkField.getValue() === "" && textField.getValue() === "") {
                 actionsMultifield[0].items.remove(item);
             }
-            linkField.setDisabled(disabled);
-            textField.setDisabled(disabled);
+            if (linkField) {
+                linkField.setDisabled(disabled);
+            }
+            if (targetField) {
+                targetField.setDisabled(disabled);
+            }
+            if (textField) {
+                textField.setDisabled(disabled);
+            }
         });
     }
 
@@ -137,6 +166,10 @@
             url = dialogContent.find('.cmp-teaser__editor-multifield_actions [data-cmp-teaser-v1-dialog-edit-hook="actionLink"]').val();
         } else {
             url = linkURL;
+        }
+        // get the info from the current page in case no link is provided.
+        if (url === undefined && (Granite.author && Granite.author.page)) {
+            url = Granite.author.page.path;
         }
         if (url && url.startsWith("/")) {
             return $.ajax({
@@ -170,4 +203,33 @@
             }
         }
     }
-})(jQuery);
+
+    function associateDescriptionTextFieldWithLabel(descriptionTextfieldElement) {
+        var richTextContainer = document.querySelector(".cq-RichText.richtext-container");
+        if (richTextContainer) {
+            var richTextContainerParent = richTextContainer.parentNode;
+            var descriptionLabel = richTextContainerParent.querySelector("label.coral-Form-fieldlabel");
+            if (descriptionLabel) {
+                descriptionTextfieldElement.setAttribute("aria-labelledby", descriptionLabel.id);
+            }
+        }
+    }
+
+    /**
+     * Hides the title type select dropdown field if there's only one allowed heading element defined in a policy
+     *
+     * @param {HTMLElement} dialogContent The dialog content
+     */
+    function manageTitleTypeSelectDropdownFieldVisibility(dialogContent) {
+        var titleTypeElement = dialogContent.querySelector(titleTypeSelectElementSelector);
+        if (titleTypeElement) {
+            Coral.commons.ready(titleTypeElement, function(element) {
+                var titleTypeElementToggleable = $(element.parentNode).adaptTo("foundation-toggleable");
+                var itemCount = element.items.getAll().length;
+                if (itemCount < 2) {
+                    titleTypeElementToggleable.hide();
+                }
+            });
+        }
+    }
+})(jQuery, Granite);

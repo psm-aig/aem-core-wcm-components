@@ -17,8 +17,6 @@ package com.adobe.cq.wcm.core.components.models;
 
 import org.jetbrains.annotations.NotNull;
 
-import com.adobe.cq.export.json.ComponentExporter;
-
 /**
  * Defines the {@code Search} Sling Model used for the {@code /apps/core/wcm/components/search} component.
  *
@@ -49,13 +47,20 @@ public interface Search extends Component {
     String PN_RESULTS_SIZE = "resultsSize";
 
     /**
+     * Name of the configuration policy property that hides the AI Search toggle from site visitors.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.31.0
+     */
+    String PN_HIDE_AI_SEARCH_TOGGLE = "hideAiSearchToggle";
+
+    /**
      * The maximal number of results fetched by a search request.
      *
      * @return number of results
      * @since com.adobe.cq.wcm.core.components.models 12.2.0
      */
     default int getResultsSize() {
-        throw new UnsupportedOperationException();
+        return 0;
     }
 
     /**
@@ -65,7 +70,7 @@ public interface Search extends Component {
      * @since com.adobe.cq.wcm.core.components.models 12.2.0
      */
     default int getSearchTermMinimumLength() {
-        throw new UnsupportedOperationException();
+        return 0;
     }
 
     /**
@@ -76,16 +81,28 @@ public interface Search extends Component {
      */
     @NotNull
     default String getRelativePath() {
-        throw new UnsupportedOperationException();
+        return "";
     }
 
     /**
-     * @see ComponentExporter#getExportedType()
-     * @since com.adobe.cq.wcm.core.components.models 12.2.0
+     * Gets the path of the localized search root.
+     *
+     * @return The search root path.
+     * @since com.adobe.cq.wcm.core.components.models 12.17.0
      */
     @NotNull
-    @Override
-    default String getExportedType() {
-        throw new UnsupportedOperationException();
+    default String getSearchRootPagePath() {
+        return "";
     }
+
+    /**
+     * Whether the AI Search toggle should be hidden from site visitors.
+     *
+     * @return {@code true} if the toggle should be hidden, {@code false} otherwise (default)
+     * @since com.adobe.cq.wcm.core.components.models 12.31.0
+     */
+    default boolean hideAiSearchToggle() {
+        return false;
+    }
+
 }

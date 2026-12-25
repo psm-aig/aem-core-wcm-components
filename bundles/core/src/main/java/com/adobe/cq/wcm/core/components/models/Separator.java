@@ -15,10 +15,7 @@
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 package com.adobe.cq.wcm.core.components.models;
 
-import org.jetbrains.annotations.NotNull;
 import org.osgi.annotation.versioning.ConsumerType;
-
-import com.adobe.cq.export.json.ComponentExporter;
 
 /**
  * Defines the {@code Separator} Sling Model used for the {@code /apps/core/wcm/components/separator} component.
@@ -28,12 +25,19 @@ import com.adobe.cq.export.json.ComponentExporter;
 @ConsumerType
 public interface Separator extends Component {
     /**
-     * @see ComponentExporter#getExportedType()
-     * @since com.adobe.cq.wcm.core.components.models 12.7.0
+     * Name of the resource property that will indicate if the separator is decorative.
+     *
+     * @since com.adobe.cq.wcm.core.components.models 12.27.0
      */
-    @NotNull
-    @Override
-    default String getExportedType() {
-        throw new UnsupportedOperationException();
+    String PN_IS_DECORATIVE = "isDecorative";
+
+    /**
+     * Indicates whether the separator is decorative.
+     *
+     * @return {@code true} if the separator is decorative; {@code false} otherwise
+     * @since com.adobe.cq.wcm.core.components.models 12.27.0
+     */
+    default boolean isDecorative() {
+        return false;
     }
 }

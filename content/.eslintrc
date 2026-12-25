@@ -5,6 +5,12 @@
     },
     "globals": {
         "Coral": false,
-        "Granite": false
+        "Granite": false,
+        "CMP": false,
+        "Promise": false,
+        "globalThis": false
+    },
+    "parserOptions": {
+      "ecmaVersion": 2020
     }
 }

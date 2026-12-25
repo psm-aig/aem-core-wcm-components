@@ -15,7 +15,7 @@
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 package com.adobe.cq.wcm.core.components.internal.models.v1;
 
-import javax.inject.Named;
+import javax.annotation.PostConstruct;
 
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.models.annotations.Exporter;
@@ -29,10 +29,13 @@ import org.jetbrains.annotations.Nullable;
 
 import com.adobe.cq.export.json.ComponentExporter;
 import com.adobe.cq.export.json.ExporterConstants;
-import com.adobe.cq.wcm.core.components.internal.Utils;
+import com.adobe.cq.wcm.core.components.commons.link.Link;
+import com.adobe.cq.wcm.core.components.commons.link.LinkManager;
 import com.adobe.cq.wcm.core.components.models.Button;
+import com.adobe.cq.wcm.core.components.models.datalayer.ComponentData;
+import com.adobe.cq.wcm.core.components.models.datalayer.builder.DataLayerBuilder;
+import com.adobe.cq.wcm.core.components.util.AbstractComponentImpl;
 import com.day.cq.commons.jcr.JcrConstants;
-import com.day.cq.wcm.api.Page;
 import com.day.cq.wcm.api.PageManager;
 
 @Model(
@@ -48,22 +51,15 @@ public class ButtonImpl extends AbstractComponentImpl implements Button {
 
     public static final String RESOURCE_TYPE = "core/wcm/components/button/v1/button";
 
-    private String linkURL;
-
     @Self
     private SlingHttpServletRequest request;
 
     @ScriptVariable
     private PageManager pageManager;
 
-    @ValueMapValue(injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Named(JcrConstants.JCR_TITLE)
+    @ValueMapValue(injectionStrategy = InjectionStrategy.OPTIONAL, name = JcrConstants.JCR_TITLE)
     @Nullable
     private String text;
-
-    @ValueMapValue(injectionStrategy = InjectionStrategy.OPTIONAL)
-    @Nullable
-    private String link;
 
     @ValueMapValue(injectionStrategy = InjectionStrategy.OPTIONAL)
     @Nullable
@@ -73,6 +69,15 @@ public class ButtonImpl extends AbstractComponentImpl implements Button {
     @Nullable
     protected String accessibilityLabel;
 
+    @Self
+    protected LinkManager linkManager;
+    protected Link link;
+
+    @PostConstruct
+    private void initModel() {
+        link = linkManager.get(resource).withLinkUrlPropertyName("link").build();
+    }
+
     @Override
     public String getText() {
         return text;
@@ -80,15 +85,7 @@ public class ButtonImpl extends AbstractComponentImpl implements Button {
 
     @Override
     public String getLink() {
-        if (linkURL == null) {
-            Page targetPage = pageManager.getPage(link);
-            if (targetPage != null) {
-                linkURL = Utils.getURL(request, targetPage);
-            } else {
-                linkURL = link;
-            }
-        }
-        return linkURL;
+        return link.getURL();
     }
 
     @Override
@@ -109,17 +106,12 @@ public class ButtonImpl extends AbstractComponentImpl implements Button {
         return request.getResource().getResourceType();
     }
 
-    /*
-     * DataLayerProvider implementation of field getters
-     */
-
     @Override
-    public String getDataLayerTitle() {
-        return getText();
-    }
-
-    @Override
-    public String getDataLayerLinkUrl() {
-        return getLink();
+    @NotNull
+    protected ComponentData getComponentData() {
+        return DataLayerBuilder.extending(super.getComponentData()).asComponent()
+            .withTitle(this::getText)
+            .withLinkUrl(() ->link.getMappedURL())
+            .build();
     }
 }

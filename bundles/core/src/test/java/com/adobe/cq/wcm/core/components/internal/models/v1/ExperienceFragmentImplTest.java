@@ -21,19 +21,13 @@ import java.util.Iterator;
 import javax.jcr.RangeIterator;
 
 import org.apache.sling.api.resource.Resource;
-import org.apache.sling.api.scripting.SlingBindings;
-import org.apache.sling.testing.mock.sling.servlet.MockSlingHttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import com.adobe.cq.sightly.WCMBindings;
 import com.adobe.cq.wcm.core.components.Utils;
 import com.adobe.cq.wcm.core.components.context.CoreComponentTestContext;
 import com.adobe.cq.wcm.core.components.models.ExperienceFragment;
-import com.adobe.cq.wcm.core.components.testing.MockLanguageManager;
-import com.day.cq.wcm.api.LanguageManager;
-import com.day.cq.wcm.api.Page;
 import com.day.cq.wcm.api.WCMException;
 import com.day.cq.wcm.msm.api.LiveCopy;
 import com.day.cq.wcm.msm.api.LiveRelationship;
@@ -42,7 +36,11 @@ import io.wcm.testing.mock.aem.junit5.AemContext;
 import io.wcm.testing.mock.aem.junit5.AemContextExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -51,6 +49,7 @@ class ExperienceFragmentImplTest {
 
     private static final String TEST_BASE = "/experiencefragment";
     private static final String CONTEXT_PATH = "/core";
+    private static final String APPS_ROOT = "/apps";
     private static final String CONTENT_ROOT = "/content";
     private static final String SITE_ROOT = CONTENT_ROOT + "/mysite";
     private static final String CONF_ROOT = "/conf/coretest/settings";
@@ -60,6 +59,7 @@ class ExperienceFragmentImplTest {
     private static final String US_EN_PAGE = SITE_ROOT + "/us/en/page";
     private static final String CH_MYSITE_FR_PAGE = SITE_ROOT + "/ch/mysite/fr/page";
     private static final String CH_FR_PAGE = SITE_ROOT + "/ch_fr/page";
+    private static final String EU_FR_PAGE = SITE_ROOT + "/eu/fr/page";
     private static final String BLUEPRINT_ROOT = "/content/mysite/blueprint";
     private static final String BLUEPRINT_PAGE = BLUEPRINT_ROOT + "/page";
     private static final String LIVECOPY_ROOT = "/content/mysite/livecopy";
@@ -72,7 +72,7 @@ class ExperienceFragmentImplTest {
     void setUp() throws WCMException {
         context.load().json(TEST_BASE + CoreComponentTestContext.TEST_CONTENT_JSON, CONTENT_ROOT);
         context.load().json(TEST_BASE + CoreComponentTestContext.TEST_CONF_JSON, CONF_ROOT);
-        context.registerService(LanguageManager.class, new MockLanguageManager());
+        context.load().json(TEST_BASE + CoreComponentTestContext.TEST_APPS_JSON, APPS_ROOT);
         LiveRelationshipManager relationshipManager = mock(LiveRelationshipManager.class);
         when(relationshipManager.isSource(any(Resource.class))).then(
             invocation -> {
@@ -169,6 +169,26 @@ class ExperienceFragmentImplTest {
     }
 
     /**
+     * Tests that methods that cache results return the same object on subsequent calls.
+     */
+    @Test
+    void testCaching() {
+        ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(NO_LOC_PAGE
+            + "/jcr:content/root/xf-component-1");
+        assertNotNull(experienceFragment.getName());
+        assertSame(experienceFragment.getName(), experienceFragment.getName());
+
+        assertNotNull(experienceFragment.getCssClassNames());
+        assertSame(experienceFragment.getCssClassNames(), experienceFragment.getCssClassNames());
+
+        assertNotNull(experienceFragment.getExportedItems());
+        assertSame(experienceFragment.getExportedItems(), experienceFragment.getExportedItems());
+
+        assertNotNull(experienceFragment.getLocalizedFragmentVariationPath());
+        assertSame(experienceFragment.getLocalizedFragmentVariationPath(), experienceFragment.getLocalizedFragmentVariationPath());
+    }
+
+    /**
      * No localization structure
      * XF component is defined in the template
      * fragmentVariationPath is valid
@@ -178,7 +198,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-1a", NO_LOC_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf1"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf1a"));
     }
 
     /**
@@ -202,7 +222,7 @@ class ExperienceFragmentImplTest {
     void testUndefinedXFInTemplateWithoutLocalization() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-2a", NO_LOC_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf2"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf2a"));
     }
 
     /**
@@ -226,7 +246,7 @@ class ExperienceFragmentImplTest {
     void testEmptyXFInTemplateWithoutLocalization() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-3a", NO_LOC_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf3"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf3a"));
     }
 
 
@@ -256,7 +276,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-10a", EN_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf10"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf10a"));
     }
 
     /**
@@ -306,7 +326,7 @@ class ExperienceFragmentImplTest {
     void testUndefinedXFInTemplateWithLocalization() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-12a", EN_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf12"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf12a"));
     }
 
     /**
@@ -330,7 +350,7 @@ class ExperienceFragmentImplTest {
     void testEmptyXFInTemplateWithLocalization() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-13a", EN_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf13"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf13a"));
     }
 
 
@@ -360,7 +380,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-20a", US_EN_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf20"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf20a"));
     }
 
     /**
@@ -410,7 +430,7 @@ class ExperienceFragmentImplTest {
     void testUndefinedXFInTemplateWithLocalizationWithDifferentCountryLanguage() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-22a", US_EN_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf22"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf22a"));
     }
 
 
@@ -440,7 +460,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-30a", CH_MYSITE_FR_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf30"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf30a"));
     }
 
     /**
@@ -490,7 +510,7 @@ class ExperienceFragmentImplTest {
     void testUndefinedXFInTemplateWithLocalizationWithDifferentCountrySiteLanguage() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-32a", CH_MYSITE_FR_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf32"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf32a"));
     }
 
 
@@ -520,7 +540,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-40a", CH_FR_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf40"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf40a"));
     }
 
     /**
@@ -534,6 +554,23 @@ class ExperienceFragmentImplTest {
             + "/jcr:content/root/xf-component-41");
         assertEquals(XF_NAME, experienceFragment.getName());
         Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf41"));
+    }
+
+    /**
+     * Site with region/language localization
+     * XF component is defined in the template
+     * XF component points to a different region/language branch as the page
+     * and system cannot infer correctly the language root unless page is marked with
+     * "cq:isLanguageRoot": true
+     * and
+     * "jcr:language": "fr"
+     */
+    @Test
+    void testValidXFInPageWithLocalizationWithDifferentCountry_Language_withLanguageRootMarking() {
+
+        ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-23", EU_FR_PAGE);
+        assertEquals(XF_NAME, experienceFragment.getName());
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf23"));
     }
 
     /**
@@ -570,7 +607,7 @@ class ExperienceFragmentImplTest {
     void testUndefinedXFInTemplateWithLocalizationWithDifferentCountry_Language() {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-42a", CH_FR_PAGE);
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf42"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf42a"));
     }
 
 
@@ -600,7 +637,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-50a", BLUEPRINT_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf50"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf50a"));
     }
 
     /**
@@ -652,7 +689,7 @@ class ExperienceFragmentImplTest {
         ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
             PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-60a", LIVECOPY_PAGE);
         assertEquals(XF_NAME, experienceFragment.getName());
-        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf60"));
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf60a"));
     }
 
     /**
@@ -681,6 +718,28 @@ class ExperienceFragmentImplTest {
         Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf61a"));
     }
 
+    /**
+     * XF with content
+     */
+    @Test
+    void testXFWithItems() {
+        ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
+                PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-70", LIVECOPY_PAGE);
+        assertEquals("header", experienceFragment.getName());
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf70"));
+    }
+
+    /**
+     * Nested XFs
+     */
+    @Test
+    void testNestedXFs() {
+        ExperienceFragment experienceFragment = getExperienceFragmentUnderTest(
+                PRODUCT_PAGE_TEMPLATE + "/structure/jcr:content/xf-component-72", LIVECOPY_PAGE);
+        assertEquals("parent", experienceFragment.getName());
+        Utils.testJSONExport(experienceFragment, Utils.getTestExporterJSONPath(TEST_BASE, "xf72"));
+    }
+
 
     /* ------------------------------- private stuff -----------------------------------------  */
 
@@ -699,17 +758,9 @@ class ExperienceFragmentImplTest {
         if (resource == null) {
             throw new IllegalStateException("Does the test resource " + resourcePath + " exist?");
         }
-        final MockSlingHttpServletRequest request =
-            new MockSlingHttpServletRequest(context.resourceResolver(), context.bundleContext());
-        request.setContextPath(CONTEXT_PATH);
-        request.setResource(resource);
-        SlingBindings slingBindings = new SlingBindings();
-        Page currentPage = context.pageManager().getPage(currentPagePath);
-        slingBindings.put(SlingBindings.RESOURCE, resource);
-        slingBindings.put(WCMBindings.CURRENT_PAGE, currentPage);
-        slingBindings.put(WCMBindings.PAGE_MANAGER, context.pageManager());
-        slingBindings.put(WCMBindings.PROPERTIES, resource.getValueMap());
-        request.setAttribute(SlingBindings.class.getName(), slingBindings);
-        return request.adaptTo(ExperienceFragment.class);
+        context.currentPage(currentPagePath);
+        context.currentResource(resource);
+        context.request().setContextPath(CONTEXT_PATH);
+        return context.request().adaptTo(ExperienceFragment.class);
     }
 }

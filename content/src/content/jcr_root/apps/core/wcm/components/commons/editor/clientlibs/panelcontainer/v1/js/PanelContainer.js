@@ -14,7 +14,7 @@
  ~ limitations under the License.
  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 /* global CQ */
-(function($, ns, channel, window, undefined) {
+(function($, ns, channel) {
     "use strict";
 
     var GET_DATA_SUFFIX = ".model.json";
@@ -79,7 +79,9 @@
                     index: index
                 };
 
-                ns.ContentFrame.postMessage(MESSAGE_ID, data);
+                CQ.CoreComponents.MESSAGE_CHANNEL = CQ.CoreComponents.MESSAGE_CHANNEL || new ns.MessageChannel("cqauthor", ns.ContentFrame.contentWindow);
+                // timeout of -1 as we do not expect a response
+                CQ.CoreComponents.MESSAGE_CHANNEL.postMessage(MESSAGE_ID, data, -1);
 
                 setTimeout(function() {
                     channel.trigger({
@@ -100,9 +102,14 @@
             var that = this;
             var activeIndex = 0;
             if (that._config.el && that._config.panelContainerType) {
-                var items = $(this._config.el).find(that._config.panelContainerType.itemSelector);
+                var itemsSelectorWrapper = that._config.panelContainerType.itemSelectorWrapper ? that._config.panelContainerType.itemSelectorWrapper + " > " : "";
+                var items = $(this._config.el).find("> " + itemsSelectorWrapper + that._config.panelContainerType.itemSelector);
                 items.each(function(index) {
-                    if ($(this).is(that._config.panelContainerType.itemActiveSelector)) {
+                    var activeItemSelector = that._config.panelContainerType.itemActiveSelector;
+                    if (that._config.el.id) {
+                        activeItemSelector = "#" + that._config.el.id + " " + activeItemSelector;
+                    }
+                    if ($(this).is(activeItemSelector)) {
                         activeIndex = index;
                         return false;
                     }
@@ -173,8 +180,7 @@
                 type: "POST",
                 url: url,
                 data: {
-                    "delete": deleted,
-                    "order": ordered
+                    "itemOrder": ordered.join()
                 }
             });
         }
@@ -189,4 +195,4 @@
          */
     });
 
-}(jQuery, Granite.author, jQuery(document), this));
+}(jQuery, Granite.author, jQuery(document)));

@@ -16,18 +16,19 @@
 package com.adobe.cq.wcm.core.components.internal.servlets;
 
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.SortedSet;
 import java.util.TreeSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import javax.servlet.http.HttpServletResponse;
 
@@ -36,24 +37,24 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.CharEncoding;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.jackrabbit.JcrConstants;
-import org.apache.jackrabbit.util.Text;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.request.RequestPathInfo;
 import org.apache.sling.api.resource.Resource;
 import org.apache.sling.api.resource.ResourceResolver;
-import org.apache.sling.api.resource.ResourceUtil;
 import org.apache.sling.api.resource.ValueMap;
 import org.apache.sling.api.servlets.HttpConstants;
 import org.apache.sling.api.servlets.SlingSafeMethodsServlet;
+import org.apache.sling.commons.metrics.Timer;
 import org.apache.sling.commons.mime.MimeTypeService;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.adobe.cq.wcm.core.components.commons.link.LinkManager;
 import com.adobe.cq.wcm.core.components.internal.models.v1.AbstractImageDelegatingModel;
-import com.adobe.cq.wcm.core.components.internal.resource.ImageResourceWrapper;
+import com.adobe.cq.wcm.core.components.internal.resource.CoreResourceWrapper;
 import com.adobe.cq.wcm.core.components.models.Image;
 import com.day.cq.commons.DownloadResource;
 import com.day.cq.commons.ImageResource;
@@ -65,16 +66,21 @@ import com.day.cq.dam.api.handler.store.AssetStore;
 import com.day.cq.wcm.api.NameConstants;
 import com.day.cq.wcm.api.Page;
 import com.day.cq.wcm.api.PageManager;
-import com.day.cq.wcm.api.Template;
+import com.day.cq.wcm.api.components.Component;
 import com.day.cq.wcm.api.components.ComponentManager;
+import com.day.cq.wcm.api.designer.Designer;
+import com.day.cq.wcm.api.designer.Style;
 import com.day.cq.wcm.api.policies.ContentPolicy;
 import com.day.cq.wcm.api.policies.ContentPolicyManager;
+import com.day.cq.wcm.commons.WCMUtils;
 import com.day.cq.wcm.foundation.WCMRenditionPicker;
 import com.day.image.Layer;
-import com.google.common.base.Joiner;
-import com.google.common.base.Splitter;
-import com.google.common.collect.Lists;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
+import static com.adobe.cq.wcm.core.components.internal.Utils.getWrappedImageResourceWithInheritance;
+import static com.adobe.cq.wcm.core.components.internal.helper.image.AdaptiveImageHelper.IMAGE_RESOURCE_TYPE;
+import static com.adobe.cq.wcm.core.components.internal.helper.image.AdaptiveImageHelper.getComponentCandidate;
+import static com.adobe.cq.wcm.core.components.internal.helper.image.AdaptiveImageHelper.getRedirectLocation;
+import static com.adobe.cq.wcm.core.components.internal.helper.image.AdaptiveImageHelper.getRequestLastModifiedSuffix;
 
 /**
  * Servlet for adaptive images, can render images with different widths based on policies and requested width.
@@ -92,7 +98,6 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
 
     public static final String DEFAULT_SELECTOR = "img";
     public static final String CORE_DEFAULT_SELECTOR = "coreimg";
-    private static final String IMAGE_RESOURCE_TYPE = "core/wcm/components/image";
     static final int DEFAULT_RESIZE_WIDTH = 1280;
     public static final int DEFAULT_JPEG_QUALITY = 82; // similar to what is the default in com.day.image.Layer#write(...)
     public static final int DEFAULT_MAX_SIZE = 3840; // 4K UHD width
@@ -103,22 +108,26 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
     private int defaultResizeWidth;
     private int maxInputWidth;
 
-    @SuppressFBWarnings(justification = "This field needs to be transient")
+    private AdaptiveImageServletMetrics metrics;
+
     private transient MimeTypeService mimeTypeService;
 
-    @SuppressFBWarnings(justification = "This field needs to be transient")
     private transient AssetStore assetStore;
 
-    public AdaptiveImageServlet(MimeTypeService mimeTypeService, AssetStore assetStore, int defaultResizeWidth, int maxInputWidth) {
+    public AdaptiveImageServlet(MimeTypeService mimeTypeService, AssetStore assetStore, AdaptiveImageServletMetrics metrics,
+            int defaultResizeWidth, int maxInputWidth) {
         this.mimeTypeService = mimeTypeService;
         this.assetStore = assetStore;
+        this.metrics = metrics;
         this.defaultResizeWidth = defaultResizeWidth > 0 ? defaultResizeWidth : DEFAULT_RESIZE_WIDTH;
         this.maxInputWidth = maxInputWidth > 0 ? maxInputWidth : DEFAULT_MAX_SIZE;
     }
 
     @Override
     protected void doGet(@NotNull SlingHttpServletRequest request, @NotNull SlingHttpServletResponse response) throws IOException {
+        Timer.Context requestDuration = metrics.startDurationRecording();
         try {
+            metrics.markServletInvocation();
             RequestPathInfo requestPathInfo = request.getRequestPathInfo();
             List<String> selectorList = selectorToList(requestPathInfo.getSelectorString());
             String suffix = requestPathInfo.getSuffix();
@@ -129,53 +138,44 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                 if (StringUtils.isNotEmpty(suffixExtension)) {
                     if (!suffixExtension.equals(requestPathInfo.getExtension())) {
                         LOGGER.error("The suffix part defines a different extension than the request: {}.", suffix);
+                        metrics.markImageErrors();
                         response.sendError(HttpServletResponse.SC_NOT_FOUND);
                         return;
                     }
                 } else {
                     LOGGER.error("Invalid suffix: {}.", suffix);
+                    metrics.markImageErrors();
                     response.sendError(HttpServletResponse.SC_NOT_FOUND);
                     return;
                 }
             }
             Resource component = request.getResource();
             ResourceResolver resourceResolver = request.getResourceResolver();
-            if (!component.isResourceType(IMAGE_RESOURCE_TYPE)) {
-                // image coming from template; need to switch resource
-                Resource componentCandidate = null;
-                PageManager pageManager = resourceResolver.adaptTo(PageManager.class);
-                if (pageManager != null) {
-                    Page page = pageManager.getContainingPage(component);
-                    if (page != null) {
-                        Template template = page.getTemplate();
-                        if (template != null) {
-                            if (StringUtils.isNotEmpty(suffix)) {
-                                long lastModifiedSuffix = getRequestLastModifiedSuffix(suffix);
-                                String relativeTemplatePath = lastModifiedSuffix == 0 ?
-                                        // no timestamp info, but extension is valid; get resource name
-                                        suffix.substring(0, suffix.lastIndexOf('.')) :
-                                        // timestamp info, get parent path from suffix
-                                        suffix.substring(0, suffix.lastIndexOf("/" + String.valueOf(lastModifiedSuffix)));
-                                String imagePath = ResourceUtil.normalize(template.getPath() + relativeTemplatePath);
-                                if (StringUtils.isNotEmpty(imagePath) && !template.getPath().equals(imagePath)) {
-                                    componentCandidate = resourceResolver.getResource(imagePath);
-                                }
-                            }
-                        }
-                    }
-                }
-                if (componentCandidate == null) {
+            if (StringUtils.isNotEmpty(suffix)) {
+                // image coming from template or featured image in list; need to switch resource
+                Resource componentCandidate = getComponentCandidate(suffix, component);
+                if (componentCandidate != null) {
+                    component = componentCandidate;
+                } else if (!component.isResourceType(IMAGE_RESOURCE_TYPE)) {
                     LOGGER.error("Unable to retrieve an image from this page's template.");
+                    metrics.markImageErrors();
                     response.sendError(HttpServletResponse.SC_NOT_FOUND);
                     return;
                 }
-                component = componentCandidate;
             }
 
+            LinkManager linkManager = request.adaptTo(LinkManager.class);
+            Style currentStyle = WCMUtils.getStyle(request);
+            Page currentPage = Optional.ofNullable(resourceResolver.adaptTo(PageManager.class))
+                    .map(pageManager -> pageManager.getContainingPage(request.getResource()))
+                    .orElse(null);
+            Resource wrappedImageResourceWithInheritance = getWrappedImageResourceWithInheritance(component, linkManager, currentStyle, currentPage);
+            ImageComponent imageComponent = new ImageComponent(wrappedImageResourceWithInheritance);
 
-            ImageComponent imageComponent = new ImageComponent(component);
-            if (imageComponent.source == Source.NONEXISTING) {
-                LOGGER.error("The image from {} does not have a valid file reference.", component.getPath());
+            if (imageComponent.source == Source.NOCONTENT || imageComponent.source == Source.NONEXISTING) {
+                LOGGER.error("Either the image from {} does not have a valid file reference" +
+                        " or the containing page does not have a valid featured image", component.getPath());
+                metrics.markImageErrors();
                 response.sendError(HttpServletResponse.SC_NOT_FOUND);
                 return;
             }
@@ -195,6 +195,7 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                 if (asset == null) {
                     LOGGER.error("Unable to adapt resource {} used by image {} to an asset.", imageComponent.imageResource.getPath(),
                             component.getPath());
+                    metrics.markImageErrors();
                     response.sendError(HttpServletResponse.SC_NOT_FOUND);
                     return;
                 }
@@ -208,17 +209,21 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                 String redirectLocation = getRedirectLocation(request, lastModifiedEpoch);
                 if (StringUtils.isNotEmpty(redirectLocation)) {
                     response.setStatus(HttpServletResponse.SC_MOVED_TEMPORARILY);
+                    if (StringUtils.isNotEmpty(request.getQueryString())) {
+                        redirectLocation = redirectLocation + '?' + request.getQueryString();
+                    }
                     response.setHeader("Location", redirectLocation);
                     return;
                 } else {
                     LOGGER.error("Unable to determine correct redirect location.");
+                    metrics.markImageErrors();
                     response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                     return;
                 }
             }
             if (!handleIfModifiedSinceHeader(request, response, lastModifiedEpoch)) {
 
-                Map<String, Integer> transformationMap = getTransformationMap(selectorList, component);
+                Map<String, Integer> transformationMap = getTransformationMap(selectorList, component, request);
                 Integer jpegQualityInPercentage = transformationMap.get(SELECTOR_QUALITY_KEY);
                 double quality = jpegQualityInPercentage / 100.0d;
                 int resizeWidth = transformationMap.get(SELECTOR_WIDTH_KEY);
@@ -231,42 +236,29 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                     transformAndStreamAsset(response, componentProperties, resizeWidth, quality, asset, imageType,
                             imageName);
                 }
+                metrics.markImageStreamed();
             }
         } catch (IllegalArgumentException e) {
-            LOGGER.error("Invalid image request", e.getMessage());
+            LOGGER.error("Invalid image request", e);
+            metrics.markImageErrors();
             response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        } finally {
+            requestDuration.stop();
         }
 
     }
 
-    @Nullable
-    private String getRedirectLocation(SlingHttpServletRequest request, long lastModifiedEpoch) {
-        RequestPathInfo requestPathInfo = request.getRequestPathInfo();
-        if (request.getResource().isResourceType(IMAGE_RESOURCE_TYPE)) {
-            return Joiner.on('.').join(Text.escapePath(request.getContextPath() + requestPathInfo.getResourcePath()),
-                    requestPathInfo.getSelectorString(), requestPathInfo.getExtension() + "/" + lastModifiedEpoch,
-                    requestPathInfo.getExtension());
-        }
-        long lastModifiedSuffix = getRequestLastModifiedSuffix(request.getPathInfo());
-        String resourcePath = lastModifiedSuffix > 0 ? ResourceUtil.getParent(request.getPathInfo()) : request.getPathInfo();
-        String extension = FilenameUtils.getExtension(resourcePath);
-        if (StringUtils.isNotEmpty(resourcePath)) {
-            if (StringUtils.isNotEmpty(extension)) {
-                resourcePath = resourcePath.substring(0, resourcePath.length() - extension.length() - 1);
-            }
-            return request.getContextPath() + Text.escapePath(resourcePath) + "/" + lastModifiedEpoch + "." +
-                    requestPathInfo.getExtension();
-        }
-        return null;
-    }
-
-    private void transformAndStreamAsset(SlingHttpServletResponse response, ValueMap componentProperties, int resizeWidth, double quality,
-                                         Asset asset, String
-                                                 imageType, String imageName) throws IOException {
+    protected void transformAndStreamAsset(SlingHttpServletResponse response, ValueMap componentProperties, int resizeWidth, double quality,
+                                         Asset asset, String imageType, String imageName) throws IOException {
         String extension = mimeTypeService.getExtension(imageType);
         if ("gif".equalsIgnoreCase(extension) || "svg".equalsIgnoreCase(extension)) {
             LOGGER.debug("GIF or SVG asset detected; will render the original rendition.");
-            stream(response, asset.getOriginal().getStream(), imageType, imageName);
+            metrics.markOriginalRenditionUsed();
+            try (InputStream is = asset.getOriginal().getStream()) {
+                if (is != null) {
+                    stream(response, is, imageType, imageName);
+                }
+            }
             return;
         }
         int rotationAngle = getRotation(componentProperties);
@@ -276,7 +268,6 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
         if (rotationAngle != 0 || rectangle != null || resizeWidth > 0 || flipHorizontally || flipVertically) {
             int originalWidth = getDimension(asset.getMetadataValue(DamConstants.TIFF_IMAGEWIDTH));
             int originalHeight = getDimension(asset.getMetadataValue(DamConstants.TIFF_IMAGELENGTH));
-            AssetHandler assetHandler = assetStore.getAssetHandler(imageType);
             Layer layer = null;
             boolean appliedTransformation = false;
             if (rectangle != null) {
@@ -298,80 +289,101 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                         scaling = 1.0;
                     }
                 }
-                layer = new Layer(assetHandler.getImage(getOriginal(asset)));
-                if (Math.abs(scaling - 1.0D) != 0) {
-                    Rectangle scaledRectangle = new Rectangle(
-                            (int) (rectangle.x * scaling),
-                            (int) (rectangle.y * scaling),
-                            (int) (rectangle.getWidth() * scaling),
-                            (int) (rectangle.getHeight() * scaling)
-                    );
-                    layer.crop(scaledRectangle);
-                } else {
-                    layer.crop(rectangle);
+                layer = getLayer(getOriginal(asset));
+                if (layer != null) {
+                    if (Math.abs(scaling - 1.0D) != 0) {
+                        Rectangle scaledRectangle = new Rectangle(
+                                (int) (rectangle.x * scaling),
+                                (int) (rectangle.y * scaling),
+                                (int) (rectangle.getWidth() * scaling),
+                                (int) (rectangle.getHeight() * scaling)
+                        );
+                        layer.crop(scaledRectangle);
+                    } else {
+                        layer.crop(rectangle);
+                    }
+                    appliedTransformation = true;
                 }
-                appliedTransformation = true;
             }
             if (rotationAngle != 0) {
                 if (layer == null) {
-                    layer = new Layer(assetHandler.getImage(getBestRendition(asset, resizeWidth)));
+                    layer = getLayer(getBestRendition(asset, resizeWidth, imageType));
                 }
-                layer.rotate(rotationAngle);
-                LOGGER.debug("Applied rotation transformation ({} degrees).", rotationAngle);
-                appliedTransformation = true;
+                if (layer != null) {
+                    layer.rotate(rotationAngle);
+                    LOGGER.debug("Applied rotation transformation ({} degrees).", rotationAngle);
+                    appliedTransformation = true;
+                }
             }
             if (flipHorizontally) {
                 if (layer == null) {
-                    layer = new Layer(assetHandler.getImage(getBestRendition(asset, resizeWidth)));
+                    layer = getLayer(getBestRendition(asset, resizeWidth, imageType));
                 }
-                layer.flipHorizontally();
-                LOGGER.debug("Flipped image horizontally.");
-                appliedTransformation = true;
+                if (layer != null) {
+                    layer.flipHorizontally();
+                    LOGGER.debug("Flipped image horizontally.");
+                    appliedTransformation = true;
+                }
             }
             if (flipVertically) {
                 if (layer == null) {
-                    layer = new Layer(assetHandler.getImage(getBestRendition(asset, resizeWidth)));
+                    layer = getLayer(getBestRendition(asset, resizeWidth, imageType));
                 }
-                layer.flipVertically();
-                LOGGER.debug("Flipped image vertically.");
-                appliedTransformation = true;
+                if (layer != null) {
+                    layer.flipVertically();
+                    LOGGER.debug("Flipped image vertically.");
+                    appliedTransformation = true;
+                }
             }
             if (!appliedTransformation) {
-                EnhancedRendition rendition = getBestRendition(asset, resizeWidth);
+                EnhancedRendition rendition = getBestRendition(asset, resizeWidth, imageType);
                 Dimension dimension = rendition.getDimension();
                 if (dimension != null) {
+                    // keeping aspect ratio
+                    originalHeight = Math.round(originalHeight * (dimension.width / (float)originalWidth));
                     originalWidth = dimension.width;
-                    originalHeight = dimension.height;
                 }
-                if (originalHeight > resizeWidth) {
+                if (originalWidth > resizeWidth) {
                     int resizeHeight = calculateResizeHeight(originalWidth, originalHeight, resizeWidth);
                     if (resizeHeight > 0 && resizeHeight != originalHeight) {
-                        layer = new Layer(assetHandler.getImage(rendition));
-                        layer.resize(resizeWidth, resizeHeight);
-                        response.setContentType(imageType);
-                        LOGGER.debug("Resizing asset {}/{} to requested width of {}px; rendering.",asset.getPath(), rendition.getName(), resizeWidth);
-                        layer.write(imageType, quality, response.getOutputStream());
+                        layer = getLayer(rendition);
+                        if (layer != null) {
+                            if (layer.getBackground().getTransparency() != Transparency.OPAQUE &&
+                                    ("jpg".equalsIgnoreCase(extension) || "jpeg".equalsIgnoreCase(extension))) {
+                                LOGGER.debug("Adding default (white) background to a transparent PNG: {}/{}", asset.getPath(),
+                                        rendition.getName());
+                                layer.setBackground(Color.white);
+                            }
+                            layer.resize(resizeWidth, resizeHeight);
+                            response.setContentType(imageType);
+                            LOGGER.debug("Resizing asset {}/{} to requested width of {}px; rendering.",asset.getPath(), rendition.getName(), resizeWidth);
+                            layer.write(imageType, quality, response.getOutputStream());
+                        } else {
+                            streamOrConvert(response, rendition, imageType, imageName, resizeWidth, quality);
+                        }
+                    } else {
+                        streamOrConvert(response, rendition, imageType, imageName, resizeWidth, quality);
                     }
                 } else {
-                    LOGGER.debug("Found rendition {}/{} has a width of {}px and does not require a resize for requested width of {}px",
-                            asset.getPath(), rendition.getName(), dimension != null ? dimension.getWidth() : null, resizeWidth);
-                    stream(response, rendition.getStream(), imageType, imageName);
+                    streamOrConvert(response, rendition, imageType, imageName, resizeWidth, quality);
                 }
             } else {
                 resizeAndStreamLayer(response, layer, imageType, resizeWidth, quality);
             }
         } else {
             LOGGER.debug("No need to perform any processing on asset {}; rendering.", asset.getPath());
-            stream(response, getOriginal(asset).getStream(), imageType, imageName);
+            try (InputStream is = getOriginal(asset).getStream()) {
+                if (is != null) {
+                    stream(response, is, imageType, imageName);
+                }
+            }
         }
     }
 
     private void transformAndStreamFile(SlingHttpServletResponse response, ValueMap componentProperties, int
             resizeWidth, double quality, Resource imageFile, String imageType, String imageName) throws
             IOException {
-        InputStream is = null;
-        try {
-            is = imageFile.adaptTo(InputStream.class);
+        try (InputStream is = imageFile.adaptTo(InputStream.class)) {
             if ("gif".equalsIgnoreCase(mimeTypeService.getExtension(imageType))
                     || "svg".equalsIgnoreCase(mimeTypeService.getExtension(imageType))) {
                 LOGGER.debug("GIF or SVG file detected; will render the original file.");
@@ -401,14 +413,18 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                     if (flipVertically) {
                         layer.flipVertically();
                     }
+                    if (layer.getBackground().getTransparency() != Transparency.OPAQUE &&
+                            ("jpg".equalsIgnoreCase(mimeTypeService.getExtension(imageType))
+                                    || "jpeg".equalsIgnoreCase(mimeTypeService.getExtension(imageType)))) {
+                        LOGGER.debug("Adding default (white) background to a transparent JPG: {}", imageFile.getPath());
+                        layer.setBackground(Color.white);
+                    }
                     resizeAndStreamLayer(response, layer, imageType, resizeWidth, quality);
                 } else {
                     LOGGER.debug("No need to perform any processing on file {}; rendering.", imageFile.getPath());
                     stream(response, is, imageType, imageName);
                 }
             }
-        } finally {
-            IOUtils.closeQuietly(is);
         }
     }
 
@@ -422,7 +438,7 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
      * @param resizeWidth the resize width
      * @throws IOException if the streaming of the {@link Layer} into the response's output stream cannot be performed
      */
-    private void resizeAndStreamLayer(SlingHttpServletResponse response, Layer layer, String imageType, int resizeWidth, double quality)
+    protected void resizeAndStreamLayer(SlingHttpServletResponse response, Layer layer, String imageType, int resizeWidth, double quality)
             throws IOException {
         int width = layer.getWidth();
         int height = layer.getHeight();
@@ -440,6 +456,29 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
     }
 
     /**
+     * Return a {@link Layer} based on the provided {@link EnhancedRendition}. Ensures the proper asset handler is
+     * being used, based on rendition mime type.
+     *
+     * @param rendition - the rendition
+     * @return a layer for the rendition
+     *
+     * @return {@code null} if the rendition is not supported
+     */
+    @Nullable
+    private Layer getLayer(@NotNull EnhancedRendition rendition) {
+        AssetHandler assetHandler = assetStore.getAssetHandler(rendition.getMimeType());
+        try {
+            BufferedImage image = assetHandler.getImage(rendition.getRendition());
+            if (image != null) {
+                return new Layer(image);
+            }
+        } catch (IOException ioex) {
+            LOGGER.debug("Unable to handle rendition " + rendition.getPath(), ioex);
+        }
+        return null;
+    }
+
+    /**
      * Given an {@link Asset}, this method will return the WCM rendition (cq5dam.web.*)
      *
      * @param asset the asset for which to retrieve the web rendition
@@ -451,36 +490,77 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
     }
 
     /**
-     * Given an {@link Asset} and a specified width, this method will return the best rendition
-     * for that width (smallest rendition larger than the specified width) or the original.
+     * Given an {@link Asset}, a specified width and desired mime type, this method will return the best rendition
+     * for that width (smallest rendition larger than the specified width or largest rendition of the specified mime type)
+     * or the original.
      *
      * @param asset the asset for which to retrieve the best rendition
      * @param width the width
+     * @param mimeType the desired mime type for the rendition
      * @return a rendition that is suitable for that width
      * @throws IOException when the best suited rendition is too large for processing
      */
     @NotNull
-    private EnhancedRendition getBestRendition(@NotNull Asset asset, int width) throws IOException {
-        // Sort renditions by file size
-        SortedSet<Rendition> renditions = new TreeSet<>((o1, o2) -> Long.valueOf(o1.getSize() - o2.getSize()).intValue());
-        renditions.addAll(asset.getRenditions());
-        EnhancedRendition bestRendition = null;
-        // Find first rendition that has a width larger or equal than wanted
-        for (Rendition rendition : renditions) {
+    protected EnhancedRendition getBestRendition(@NotNull Asset asset, int width, @NotNull String mimeType) throws IOException {
+        // Sort renditions by file dimension
+        SortedSet<EnhancedRendition> matchingRenditions = new TreeSet<>(Comparator.comparingInt(o -> o.getDimension() == null ? 0 : o.getDimension().width));
+        SortedSet<EnhancedRendition> nonMatchingRenditions = new TreeSet<>(Comparator.comparingInt(o -> o.getDimension() == null ? 0 : o.getDimension().width));
+
+        for (Rendition rendition : asset.getRenditions()) {
             EnhancedRendition enhancedRendition = new EnhancedRendition(rendition);
-            Dimension dimension = enhancedRendition.getDimension();
+            if (mimeType.equals(rendition.getMimeType())) {
+                matchingRenditions.add(enhancedRendition);
+            } else {
+                nonMatchingRenditions.add(enhancedRendition);
+            }
+
+        }
+        EnhancedRendition bestRendition;
+        if (!matchingRenditions.isEmpty()) {
+            // Find first rendition in mime-type matching set that has a width larger or equal than wanted
+            bestRendition = findBestRendition(matchingRenditions, width);
+
+            if (bestRendition == null) {
+                // If no rendition is found for the desired width, use either the original rendition or the largest rendition
+                if (mimeType.equals(asset.getMimeType())) {
+                    bestRendition = getOriginal(asset);
+                } else {
+                    bestRendition = matchingRenditions.last();
+                }
+            }
+        } else {
+            // Also try to find a suitable rendition that does not match the mime-type
+            bestRendition = findBestRendition(nonMatchingRenditions, width);
+
+            // If no rendition was found, attempt to use original
+            if (bestRendition == null) {
+                return getOriginal(asset);
+            }
+        }
+        return filter(bestRendition);
+    }
+
+    /**
+     * Tries to find first suitable renditions in a sorted set that has a width higher or equal than desired width
+     *
+     * @param renditions Sorted set of renditions
+     * @param width The desired minimum width
+     * @return The first rendition with a width higher or equal than the desired width, {@code null} if none found
+     */
+    @Nullable
+    private EnhancedRendition findBestRendition(SortedSet<EnhancedRendition> renditions, int width) {
+        for (EnhancedRendition rendition : renditions) {
+            Dimension dimension = rendition.getDimension();
             if (dimension != null) {
                 if (dimension.getWidth() >= width) {
-                    bestRendition = enhancedRendition;
-                    break;
+                    if (StringUtils.equals(rendition.getPath(), rendition.getAsset().getOriginal().getPath())) {
+                        metrics.markOriginalRenditionUsed();
+                    }
+                    return rendition;
                 }
             }
         }
-        // If no rendition was found, attempt to use original
-        if (bestRendition == null) {
-            bestRendition = new EnhancedRendition(asset.getOriginal());
-        }
-        return filter(bestRendition);
+        return null;
     }
 
     /**
@@ -493,7 +573,9 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
     @NotNull
     private EnhancedRendition getOriginal(@NotNull Asset asset) throws IOException {
         EnhancedRendition original = new EnhancedRendition(asset.getOriginal());
-        return filter(original);
+        EnhancedRendition filtered = filter(original);
+        metrics.markOriginalRenditionUsed();
+        return filtered;
     }
 
     /**
@@ -510,19 +592,69 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
         if (dimension != null && dimension.getWidth() <= maxInputWidth) {
             return rendition;
         }
+        metrics.markRejectedTooLargeRendition();
         throw new IOException(String.format("Cannot process rendition %s due to size %s", rendition.getName(), rendition.getDimension()));
     }
 
+    /**
+     * Try to stream the rendition if it matches the mime-type or convert it. If conversion fails, stream the rendition as is.
+     *
+     * @param response the {@link HttpServletResponse} to write the rendition to
+     * @param rendition the rendition to stream
+     * @param imageType the image mime type
+     * @param imageName the image name
+     * @param resizeWidth the width to resize the rendition to
+     * @param quality the quality to use when converting the rendition
+     * @throws IOException
+     */
+    private void streamOrConvert(@NotNull SlingHttpServletResponse response, @NotNull EnhancedRendition rendition, @NotNull String imageType,
+                                 String imageName, int resizeWidth, double quality) throws IOException {
+        Dimension dimension = rendition.getDimension();
+        if (rendition.getMimeType().equals(imageType)) {
+            LOGGER.debug("Found rendition {}/{} has a width of {}px and does not require a resize for requested width of {}px",
+                    rendition.getAsset().getPath(), rendition.getName(), dimension != null ? dimension.getWidth() : null, resizeWidth);
+            try (InputStream is = rendition.getStream()) {
+                if (is != null) {
+                    stream(response, is, imageType, imageName);
+                }
+            }
+        } else {
+            Layer layer = getLayer(rendition);
+            if (layer == null) {
+                LOGGER.warn("Found rendition {}/{} has a width of {}px and does not require a resize for requested width of {}px " +
+                                "but the rendition is not of the requested type {}, cannot convert so serving as is",
+                        rendition.getAsset().getPath(), rendition.getName(), dimension != null ? dimension.getWidth() : null, resizeWidth, imageType);
+                try (InputStream is = rendition.getStream()) {
+                    if (is != null) {
+                        stream(response, is, rendition.getMimeType(), imageName);
+                    }
+                }
+            } else {
+                LOGGER.debug("Found rendition {}/{} has a width of {}px and does not require a resize for requested width of {}px " +
+                                "but the rendition is not of the requested type {}, need to convert",
+                        rendition.getAsset().getPath(), rendition.getName(), dimension != null ? dimension.getWidth() : null, resizeWidth, imageType);
+                resizeAndStreamLayer(response, layer, imageType, 0, quality);
+            }
+        }
+    }
+
+    /**
+     * Stream an image from the given input stream.
+     *
+     * @param response the {@link HttpServletResponse} to write the image to
+     * @param inputStream the input stream to read the image from
+     * @param contentType the mime type of the image
+     * @param imageName the name of the image
+     * @throws IOException
+     */
     private void stream(@NotNull SlingHttpServletResponse response, @NotNull InputStream inputStream, @NotNull String contentType,
                         String imageName)
             throws IOException {
         response.setContentType(contentType);
-        response.setHeader("Content-Disposition", "inline; filename=" + URLEncoder.encode(imageName, CharEncoding.UTF_8));
-        try {
-            IOUtils.copy(inputStream, response.getOutputStream());
-        } finally {
-            IOUtils.closeQuietly(inputStream);
-        }
+        String extension = mimeTypeService.getExtension(contentType);
+        String disposition = "svg".equalsIgnoreCase(extension) ? "attachment" : "inline";
+        response.setHeader("Content-Disposition", disposition + "; filename=" + URLEncoder.encode(imageName, CharEncoding.UTF_8));
+        IOUtils.copy(inputStream, response.getOutputStream());
     }
 
     /**
@@ -655,28 +787,52 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
      * Returns the content policy bound to the given component.
      *
      * @param imageResource the resource identifying the accessed image component
-     * @return the content policy. May be {@code nulll} in case no content policy can be found.
+     * @param request the request object
+     * @return the content policy. May be {@code null} in case no content policy can be found.
      */
-    private ContentPolicy getContentPolicy(@NotNull Resource imageResource) {
-        ResourceResolver resourceResolver = imageResource.getResourceResolver();
+    @Nullable
+    private ContentPolicy getContentPolicy(@NotNull Resource imageResource, @NotNull SlingHttpServletRequest request) {
+        ContentPolicy contentPolicy = null;
+        ResourceResolver resourceResolver = request.getResourceResolver();
+        if (request.getResource().isResourceType(IMAGE_RESOURCE_TYPE)) {
+            imageResource = request.getResource();
+        }
         ContentPolicyManager policyManager = resourceResolver.adaptTo(ContentPolicyManager.class);
         if (policyManager != null) {
             ComponentManager componentManager = resourceResolver.adaptTo(ComponentManager.class);
             if (componentManager != null) {
                 com.day.cq.wcm.api.components.Component component = componentManager.getComponentOfResource(imageResource);
                 if (component != null && component.getProperties() != null) {
-                    String delegatingResourceType =
-                            component.getProperties().get(AbstractImageDelegatingModel.IMAGE_DELEGATE, String.class);
+                    String delegatingResourceType = component.getProperties().get(com.adobe.cq.wcm.core.components.models.List.PN_TEASER_DELEGATE, String.class);
                     if (StringUtils.isNotEmpty(delegatingResourceType)) {
-                        imageResource = new ImageResourceWrapper(imageResource, delegatingResourceType);
+                        imageResource = new CoreResourceWrapper(imageResource, delegatingResourceType);
+                        Component teaserComponent = componentManager.getComponentOfResource(imageResource);
+                        if (teaserComponent != null) {
+                            component = teaserComponent;
+                        }
+                    }
+                    delegatingResourceType = component.getProperties().get(AbstractImageDelegatingModel.IMAGE_DELEGATE, String.class);
+                    if (StringUtils.isNotEmpty(delegatingResourceType)) {
+                        imageResource = new CoreResourceWrapper(imageResource, delegatingResourceType);
                     }
                 }
             }
-            return policyManager.getPolicy(imageResource);
+            contentPolicy = policyManager.getPolicy(imageResource, request);
         } else {
             LOGGER.warn("Could not get policy manager from resource resolver!");
         }
-        return null;
+        return contentPolicy;
+    }
+
+    /**
+     * Returns the designer bound to the given component.
+     *
+     * @param imageResource the resource identifying the accessed image component
+     * @return the designer. May be {@code null} in case no designer can be found.
+     */
+    private Designer getDesigner(@NotNull Resource imageResource) {
+        ResourceResolver resourceResolver = imageResource.getResourceResolver();
+        return resourceResolver.adaptTo(Designer.class);
     }
 
     /**
@@ -693,7 +849,13 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
         if (StringUtils.isEmpty(selector)) {
             throw new IllegalArgumentException("Expected 1, 2 or 3 selectors instead got empty selector");
         }
-        ArrayList<String> selectorList = Lists.newArrayList(Splitter.on('.').omitEmptyStrings().trimResults().split(selector));
+        ArrayList<String> selectorList = new ArrayList<>();
+        for (String s : selector.split("\\.")) {
+            String trimmed = s.trim();
+            if (!trimmed.isEmpty()) {
+                selectorList.add(trimmed);
+            }
+        }
         if (selectorList.size() > 3) {
             throw new IllegalArgumentException("Expected 1, 2 or 3 selectors, instead got: " + selectorList.size());
         }
@@ -704,11 +866,12 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
      * Creates an image transformation map from the given selector items.
      *
      * @param selectorList to get the parameter from
+     * @param request the request object
      * @return {@link Map} with quality and width transformation parameter
      */
-    private Map<String, Integer> getTransformationMap(List<String> selectorList, Resource component) throws IllegalArgumentException {
+    private Map<String, Integer> getTransformationMap(List<String> selectorList, Resource component, @NotNull SlingHttpServletRequest request) throws IllegalArgumentException {
         Map<String, Integer> selectorParameterMap = new HashMap<>();
-        int width = this.defaultResizeWidth;
+        int width = this.getResizeWidth(component, request) > 0 ? this.getResizeWidth(component, request) : this.defaultResizeWidth;
         if (selectorList.size() > 1) {
             String widthString = (selectorList.size() > 2 ? selectorList.get(2) : selectorList.get(1));
             try {
@@ -716,7 +879,7 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                 if (width <= 0) {
                     throw new IllegalArgumentException();
                 }
-                List<Integer> allowedRenditionWidths = getAllowedRenditionWidths(component);
+                List<Integer> allowedRenditionWidths = getAllowedRenditionWidths(component, request);
                 if (!allowedRenditionWidths.contains(width)) {
                     throw new IllegalArgumentException("The requested width is not allowed in the content policy or no default");
                 }
@@ -734,7 +897,7 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
                 if (qualityPercentage <= 0 || qualityPercentage > 100) {
                     throw new IllegalArgumentException();
                 }
-                Integer allowedJpegQuality = getAllowedJpegQuality(component);
+                Integer allowedJpegQuality = getAllowedJpegQuality(component, request);
                 if (qualityPercentage != allowedJpegQuality) {
                     throw new IllegalArgumentException("The requested quality is not allowed in the content policy or no default");
                 }
@@ -754,26 +917,38 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
      * ignored.
      *
      * @param imageResource the resource identifying the accessed image component
+     * @param request the request object
      * @return the list of the allowed widths; the list will be <i>empty</i> if the component doesn't have a content policy
      */
-    private List<Integer> getAllowedRenditionWidths(@NotNull Resource imageResource) {
+    List<Integer> getAllowedRenditionWidths(@NotNull Resource imageResource, @NotNull SlingHttpServletRequest request) {
         List<Integer> list = new ArrayList<>();
-        ContentPolicy contentPolicy = getContentPolicy(imageResource);
+        ContentPolicy contentPolicy = getContentPolicy(imageResource, request);
+        ValueMap properties = null;
+
         if (contentPolicy != null) {
-            String[] allowedRenditionWidths = contentPolicy.getProperties()
-                    .get(com.adobe.cq.wcm.core.components.models.Image.PN_DESIGN_ALLOWED_RENDITION_WIDTHS, new String[0]);
+            properties = contentPolicy.getProperties();
+        } else {
+            Designer designer = getDesigner(imageResource);
+            if (designer != null) {
+                properties = designer.getStyle(imageResource);
+            }
+        }
+
+        if (properties != null) {
+            String[] allowedRenditionWidths = properties
+                .get(com.adobe.cq.wcm.core.components.models.Image.PN_DESIGN_ALLOWED_RENDITION_WIDTHS, new String[0]);
             for (String width : allowedRenditionWidths) {
                 try {
                     list.add(Integer.parseInt(width));
                 } catch (NumberFormatException e) {
-                    LOGGER.warn("One of the configured widths ({}) from the {} content policy is not a valid Integer.", width,
-                            contentPolicy.getPath());
+                    LOGGER.warn("One of the configured widths ({}) is not a valid Integer.", width);
                     return list;
                 }
             }
         }
         if (list.isEmpty()) {
-            list.add(this.defaultResizeWidth);
+            int width = this.getResizeWidth(imageResource, request) > 0 ? this.getResizeWidth(imageResource, request) : this.defaultResizeWidth;
+            list.add(width);
         }
         return list;
     }
@@ -782,39 +957,48 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
      * Returns the allowed JPEG quality from this component's content policy.
      *
      * @param imageResource the resource identifying the accessed image component
+     * @param request the request object
      * @return the JPEG quality in the range 0..100 or {@link #DEFAULT_JPEG_QUALITY} if the component doesn't have a content policy or doesn't have this policy property set to an Integer.
      */
-    private Integer getAllowedJpegQuality(@NotNull Resource imageResource) {
+    Integer getAllowedJpegQuality(@NotNull Resource imageResource, @NotNull SlingHttpServletRequest request) {
         Integer allowedJpegQuality = DEFAULT_JPEG_QUALITY;
-        ContentPolicy contentPolicy = getContentPolicy(imageResource);
+        ContentPolicy contentPolicy = getContentPolicy(imageResource, request);
         if (contentPolicy != null) {
             allowedJpegQuality = contentPolicy.getProperties()
                     .get(com.adobe.cq.wcm.core.components.models.Image.PN_DESIGN_JPEG_QUALITY, DEFAULT_JPEG_QUALITY);
+        } else {
+            Designer designer = getDesigner(imageResource);
+            if (designer != null){
+                allowedJpegQuality = designer.getStyle(imageResource)
+                    .get(com.adobe.cq.wcm.core.components.models.Image.PN_DESIGN_JPEG_QUALITY, DEFAULT_JPEG_QUALITY);
+            }
         }
         return allowedJpegQuality;
     }
 
-    private long getRequestLastModifiedSuffix(@Nullable String suffix) {
-        long requestLastModified = 0;
-        if (StringUtils.isNotEmpty(suffix) && suffix.contains(".")) {
-            // check if the 13 digits UTC milliseconds timestamp, preceded by a forward slash is present in the suffix
-            Pattern p = Pattern.compile("\\(|\\)|\\/\\d{13}");
-            Matcher m = p.matcher(suffix);
-            if (!m.find()) {
-                return requestLastModified;
-            }
-            try {
-                requestLastModified = Long.parseLong(ResourceUtil.getName(m.group()));
-            } catch (NumberFormatException e) {
-                // do nothing
-            }
+    /**
+     * Returns the allowed resize width from this component's content policy.
+     *
+     * @param imageResource the resource identifying the accessed image component
+     * @param request the request object
+     * @return the resize width or 0 if the component doesn't have a content policy or doesn't have this policy property set to an Integer.
+     */
+    private int getResizeWidth(@NotNull Resource imageResource, @NotNull SlingHttpServletRequest request){
+        int allowedResizeWidth = 0;
+        ContentPolicy contentPolicy = getContentPolicy(imageResource, request);
+        if (contentPolicy != null) {
+            allowedResizeWidth = contentPolicy.getProperties()
+                .get(Image.PN_DESIGN_RESIZE_WIDTH, 0);
         }
-        return requestLastModified;
+        return  allowedResizeWidth;
     }
+
+
 
     private enum Source {
         ASSET,
         FILE,
+        NOCONTENT,
         NONEXISTING
     }
 
@@ -824,11 +1008,15 @@ public class AdaptiveImageServlet extends SlingSafeMethodsServlet {
 
         ImageComponent(@NotNull Resource component) {
             String fileReference = component.getValueMap().get(DownloadResource.PN_REFERENCE, String.class);
-            if (StringUtils.isNotEmpty(fileReference)) {
+            Resource childFileNode = component.getChild(DownloadResource.NN_FILE);
+            if (StringUtils.isEmpty(fileReference) && childFileNode == null) {
+                source = Source.NOCONTENT;
+            } else if (StringUtils.isNotEmpty(fileReference)) {
                 imageResource = component.getResourceResolver().getResource(fileReference);
-                source = Source.ASSET;
+                if (imageResource != null) {
+                    source = Source.ASSET;
+                }
             } else {
-                Resource childFileNode = component.getChild(DownloadResource.NN_FILE);
                 if (childFileNode != null) {
                     if (JcrConstants.NT_FILE.equals(childFileNode.getResourceType())) {
                         Resource jcrContent = childFileNode.getChild(JcrConstants.JCR_CONTENT);

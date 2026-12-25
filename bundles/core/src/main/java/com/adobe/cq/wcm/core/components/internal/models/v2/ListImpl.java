@@ -27,9 +27,12 @@ import org.jetbrains.annotations.NotNull;
 
 import com.adobe.cq.export.json.ComponentExporter;
 import com.adobe.cq.export.json.ExporterConstants;
+import com.adobe.cq.wcm.core.components.commons.link.LinkManager;
 import com.adobe.cq.wcm.core.components.internal.models.v1.PageListItemImpl;
 import com.adobe.cq.wcm.core.components.models.List;
 import com.adobe.cq.wcm.core.components.models.ListItem;
+import com.day.cq.wcm.api.Page;
+import com.day.cq.wcm.api.components.Component;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 @Model(adaptables = SlingHttpServletRequest.class, adapters = {List.class, ComponentExporter.class}, resourceType = ListImpl.RESOURCE_TYPE)
@@ -39,23 +42,28 @@ public class ListImpl extends com.adobe.cq.wcm.core.components.internal.models.v
     protected static final String RESOURCE_TYPE = "core/wcm/components/list/v2/list";
 
     @Self
-    private SlingHttpServletRequest request;
+    protected LinkManager linkManager;
 
     /**
      * Result list.
      */
-    private Collection<ListItem> listItems;
+    protected Collection<ListItem> listItems;
 
     @Override
     @NotNull
     @JsonProperty("items")
     public Collection<ListItem> getListItems() {
         if (this.listItems == null) {
-            this.listItems = super.getPages().stream()
+            this.listItems = super.getItems().stream()
                 .filter(Objects::nonNull)
-                .map(page -> new PageListItemImpl(request, page, getId(), PageListItemImpl.PROP_DISABLE_SHADOWING_DEFAULT))
+                .map(page -> newPageListItem(linkManager, page, getId(), component))
                 .collect(Collectors.toList());
         }
         return this.listItems;
     }
+
+    protected ListItem newPageListItem(@NotNull LinkManager linkManager, @NotNull Page page, String parentId, Component component) {
+        return new PageListItemImpl(linkManager, page, parentId, component);
+    }
+
 }

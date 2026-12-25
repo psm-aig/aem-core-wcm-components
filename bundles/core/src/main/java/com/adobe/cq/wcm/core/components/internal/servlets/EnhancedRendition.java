@@ -17,11 +17,9 @@ package com.adobe.cq.wcm.core.components.internal.servlets;
 
 import java.awt.*;
 import java.io.InputStream;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.apache.commons.imaging.Imaging;
-import org.apache.sling.api.resource.ResourceWrapper;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.sling.api.resource.ValueMap;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -33,21 +31,17 @@ import com.day.cq.dam.api.DamConstants;
 import com.day.cq.dam.api.Rendition;
 
 /**
- * A {@link Rendition} wrapper that facilitates finding out the rendition's dimensions.
+ * A {@link Rendition} delegate that facilitates finding out the rendition's dimensions.
  */
-public class EnhancedRendition extends ResourceWrapper implements Rendition {
+public class EnhancedRendition {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnhancedRendition.class);
-    private static final Pattern pattern = Pattern.compile(".*\\.(?<width>\\d+)\\.(?<height>\\d+)\\..*");
-    private static final String WIDTH_GROUP = "width";
-    private static final String HEIGHT_GROUP = "height";
 
     private Rendition rendition;
     private Dimension dimension;
     private boolean dimensionProcessed = false;
 
     public EnhancedRendition(@NotNull Rendition rendition) {
-        super(rendition);
         this.rendition = rendition;
     }
 
@@ -63,9 +57,13 @@ public class EnhancedRendition extends ResourceWrapper implements Rendition {
                 // Original asset
                 try {
                     Asset asset = getAsset();
-                    int width = Integer.parseInt(asset.getMetadataValue(DamConstants.TIFF_IMAGEWIDTH));
-                    int height = Integer.parseInt(asset.getMetadataValue(DamConstants.TIFF_IMAGELENGTH));
-                    dimension = new Dimension(width, height);
+                    String widthString = asset.getMetadataValue(DamConstants.TIFF_IMAGEWIDTH);
+                    String heightString = asset.getMetadataValue(DamConstants.TIFF_IMAGELENGTH);
+                    if (StringUtils.isNotEmpty(widthString) && StringUtils.isNotEmpty(heightString)) {
+                        int width = Integer.parseInt(widthString);
+                        int height = Integer.parseInt(heightString);
+                        dimension = new Dimension(width, height);
+                    }
                 } catch (NumberFormatException nfex) {
                     LOG.error("Cannot parse original asset dimensions", nfex);
                 }
@@ -79,22 +77,13 @@ public class EnhancedRendition extends ResourceWrapper implements Rendition {
                     LOG.error("Cannot parse rendition dimensions from metadata", nfex);
                 }
             } else {
-                Matcher matcher = pattern.matcher(getName());
-                if (matcher.matches()) {
-                    // Try to load image to determine size, if not too large
-                    try {
-                        int width = Integer.parseInt(matcher.group(WIDTH_GROUP));
-                        int height = Integer.parseInt(matcher.group(HEIGHT_GROUP));
-                        dimension = new Dimension(width, height);
-                    } catch (NumberFormatException nfex) {
-                        LOG.error("Cannot parse rendition dimensions from name", nfex);
-                    }
-                } else if (rendition.getSize() < (AdaptiveImageServlet.DEFAULT_MAX_SIZE ^ 2)) {
-                    // Try to load image to determine size, if not too large
-                    try {
-                        dimension = Imaging.getImageSize(getStream(), getName());
+                if (StringUtils.startsWith(rendition.getMimeType(), "image/")
+                    && rendition.getSize() < Math.pow(AdaptiveImageServlet.DEFAULT_MAX_SIZE, 2)) {
+                    // Try to load image to determine dimensions, if not too large\
+                    try (InputStream stream = getStream()) {
+                        dimension = Imaging.getImageSize(stream, getName());
                     } catch (Exception e) {
-                        LOG.error("Cannot get rendition dimension from stream", e);
+                        LOG.error("Cannot get rendition {} dimension from stream", getName(), e);
                     }
                 }
             }
@@ -103,43 +92,35 @@ public class EnhancedRendition extends ResourceWrapper implements Rendition {
         return dimension;
     }
 
-    /**
-     * See {@link Rendition#getMimeType()}
-     */
-    @Override
-    public String getMimeType() {
+    String getMimeType() {
         return rendition.getMimeType();
     }
 
-    /**
-     * See {@link Rendition#getProperties()}
-     */
-    @Override
-    public ValueMap getProperties() {
+    ValueMap getProperties() {
         return rendition.getProperties();
     }
 
-    /**
-     * See {@link Rendition#getSize()}
-     */
-    @Override
-    public long getSize() {
+    long getSize() {
         return rendition.getSize();
     }
 
-    /**
-     * See {@link Rendition#getStream()}
-     */
-    @Override
-    public InputStream getStream() {
+    InputStream getStream() {
         return rendition.getStream();
     }
 
-    /**
-     * See {@link Rendition#getAsset()}
-     */
-    @Override
-    public Asset getAsset() {
+    Asset getAsset() {
         return rendition.getAsset();
+    }
+
+    String getPath() {
+        return rendition.getPath();
+    }
+
+    String getName() {
+        return rendition.getName();
+    }
+
+    Rendition getRendition() {
+        return rendition;
     }
 }
